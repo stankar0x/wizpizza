@@ -27,7 +27,7 @@ dotnet test
 ```
 
 ## Run and test it manually
-_This section is written for someone who has never seen the project. Each step gives the exact command and the result to expect. Sections are filled in as each task is built; task 9 walks through the whole thing from a fresh clone._
+_This section is written for someone who has never seen the project. Each step gives the exact command and the result to expect. Steps 1 to 26 were run in order from a fresh clone; see [Fresh clone check](#fresh-clone-check)._
 
 1. **Check prerequisites.** Run the three commands under Prerequisites. Each should print a version or a Server section.
 2. **Start the service.** Run `docker compose up --build` and leave it running. In a second terminal, run `curl http://localhost:8080/menu`. Expect JSON starting with `{"sizes":[{"code":"small","name":"Small","price":5.00},...`.
@@ -60,7 +60,7 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 24), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
+8. **Service stopped.** Stop the service (step 26), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
 10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
 11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
@@ -88,18 +88,80 @@ _This section is written for someone who has never seen the project. Each step g
 23. **Resume after a restart.** The builder keeps its order in `~/.wizpizza/order-state.json` after each change (set `WIZPIZZA_STATE_PATH` to use another file).
     - **Draft.** With the service running, type `add 1 small pepperoni`, then `quit`. Start the builder again with `dotnet run --project src/WizPizza.Cli`. Expect `Loaded your order from an earlier session.` and the order listing, with `Total: $5.75`, and no question.
     - **Unconfirmed send.** Type `send` now, then `quit` after the service is down: stop it with `docker compose stop api`, start the builder, `add 1 small pepperoni`, `send`, `quit` (expect `Cannot reach the order service ... Send again to retry`). Start the service again with `docker compose start api`, then start the builder. Expect `This order was not confirmed as sent. Send it now? (yes/no)`. Type `yes`: expect `Order sent. Your order number is <id>.` The file is removed once the order is placed. Typing `no` instead keeps the order, and `send` later uses the same key, so it cannot be placed twice.
-24. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
-
-_Steps for resetting the data are added by task 9._
+24. **Run the automated tests.** From the repository root run `dotnet test`. Expect each of the four test projects (Domain, Infrastructure, Api, Cli) to end with `Passed!` and `Failed: 0`. The tests do not need the Docker service to be running.
+25. **Reset the data.** Run `docker compose down -v`. The `-v` deletes the `wizpizza-data` volume, so every order is removed. Run `docker compose up --build` again and `curl http://localhost:8080/menu`: the menu is loaded from the seed file again. An order from before the reset gives `Order <id> was not found.` for `status <id>`.
+26. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
 
 ## Assumptions
-_Filled in as decisions are made. See the ADRs for detail._
+- **One restaurant, one service instance.** SQLite is written by one process, and the repository serialises its own access. Several service instances sharing one file would need a different store.
+- **Prices and rules come from data.** Sizes, toppings, categories, doubles, the tax rate and promo codes are in `seed/menu.json`. Changing them means a higher seed `version`; existing databases pick it up on start (ADR-0007).
+- **Mushrooms are an addition.** The brief did not list them. They are a basic topping that can be doubled, as data in the seed.
+- **Doubles** are allowed only on the toppings marked `allowsDouble` in the seed (ADR-0006). Onions cannot be doubled.
+- **Money** is US dollars with two decimals. Each shown amount is rounded half-up to the cent (ADR-0003).
+- **Tip** is not taxed. A percentage tip is taken from the bill after the discount and tax (ADR-0004).
+- **One promo code per order** by contract. Codes ignore case and surrounding spaces. SAVE5 needs a subtotal over $20.00 before tax (ADR-0005).
+- **Limits:** 1 to 50 pizzas per order, at most 20 topping portions per pizza. The seed menu cannot reach 20 (the most it allows is 19), so that limit is tested with a custom menu.
+- **Idempotency keys are kept for good.** A key is never reused for a different order, and nothing expires it (ADR-0008).
+- **Orders are priced again on change.** An edited order uses today's prices and shows a new total, which must be confirmed.
+- **Order numbers are random 32-character IDs**, not sequential.
+- **No authentication.** Anyone who can reach port 8080 can read, change and advance any order. Fine for a local demo; not for a restaurant on a network.
+- **The CLI's saved draft is plain JSON** in the user's home folder. It holds the order and its pending key, and nothing else.
+- **The auto-advance timer is off** unless `--auto-advance` is given (ADR-0009).
 
 ## Design write-up
-_Written in task 9._
+**Shape.** Seven projects with dependencies pointing inward (ADR-0001). `Domain` holds the rules and depends on nothing. `Application` holds the use cases and the repository interfaces. `Infrastructure` is SQLite. `Api` is the HTTP surface. `Contracts` is the wire format. `ApiClient` and `Cli` depend only on `Contracts` and the client. The service runs in Docker; the CLI runs on the host (ADR-0010).
+
+**Pricing lives in one place.** Only the service prices an order (ADR-0002). The CLI asks for a quote after every change and shows what comes back. An order is submitted with the total the customer saw; if the price has moved, the service refuses and returns the new quote, so the customer confirms the price they actually pay.
+
+**Money.** `decimal` throughout. Each shown amount (line, discount, tax, tip) is rounded once, and the total is the sum of the shown parts, so the receipt adds up.
+
+**Orders.** A submit carries an `Idempotency-Key`. The key is checked before pricing: the same key with the same contents returns the original order, and the same key with different contents is refused. The key is unique in the database, so two racing requests cannot both store an order (ADR-0008).
+
+**Lifecycle.** An order moves forward one step at a time (Not Started, Started, Ready for Pickup, Delivered). Cancel is possible only before it starts. Every change is a single conditional write on the version it read, so when a cancel and a kitchen advance race, exactly one is written and the other is judged again against the order as it now is.
+
+**Menu.** Read from SQLite on each request, loaded from a versioned seed file. Adding a size, topping, category or promo is data; a new kind of promo rule is code (ADR-0005, ADR-0007). Phase 2 admin endpoints can be added without touching pricing or orders.
+
+**CLI.** Holds the order as the customer builds it and keeps a copy on disk after each change, so a restart can pick it up. An unconfirmed send is offered again with its saved key (ADR-0008).
+
+**Trade-offs taken on purpose.**
+- A quote is sent with each change, so every change costs a round trip; when the service is down, the CLI shows the last total marked out of date instead of pricing locally.
+- An edited order keeps its original idempotency key. A retry of the original submit returns the order as it is now, not as first sent.
+- The kitchen endpoint has no authentication; it stands in for a real kitchen system.
+
+### Invariants
+Tested (test names are in the Domain, Infrastructure, Api and Cli test projects):
+- Quoted total equals charged total: a changed price is refused with the new quote (`A_changed_price_is_refused_with_409_and_the_new_quote`, `A_change_at_a_price_that_moved_is_refused_with_the_new_quote`).
+- Shown amounts add up to the total, and half-cent cases round up (`The_subtotal_is_the_sum_of_the_shown_line_totals`, `Amounts_round_to_cents_half_up`, `The_total_is_always_subtotal_plus_tax_plus_tip`).
+- SAVE5 boundary at $20.00 and $20.01 (`SAVE5_does_not_apply_at_exactly_twenty_dollars_and_says_why`, `SAVE5_applies_just_above_twenty_dollars`); a second promo is refused (`A_second_promo_is_refused_until_the_first_is_removed`).
+- A new topping is priced from data alone (`MenuEndpointTests`, using the seed that adds anchovies).
+- Retried and concurrent submits with one key create one order (`A_retry_with_the_same_key_returns_the_same_order`, `Concurrent_submissions_with_one_key_store_exactly_one_order`).
+- Cancel racing the kitchen start: exactly one succeeds (`A_cancel_racing_the_kitchen_start_leaves_exactly_one_change`).
+- Status never skips or goes backwards (`The_kitchen_moves_an_order_one_step_at_a_time_and_stops_at_delivered`, `OrderLifecycleTests`).
+- Orders survive a restart (`Orders_survive_closing_and_reopening_the_database`, and the restart check in step 16).
+
+Not tested automatically:
+- Several service instances on one database file. The gate that serialises writes lives inside one process.
+- The auto-advance timer under load, or its timing beyond the tests' tolerance.
+- The CLI against a live service. Its commands are tested with a fake service; only some of the manual steps that use a live service were run by hand.
+- The Docker volume across `docker compose down -v` (step 25 is manual).
+- Idempotency keys expiring. They never do, by design.
+- The display formatting of money beyond the two-decimal output.
 
 ## Cut list
-_Written in task 9._
+Not built, by choice:
+- **Menu admin endpoints.** The menu is changed through the seed file (phase 2).
+- **Authentication and authorisation** for customers and kitchen staff.
+- **Payment.** The total is what the customer owes; nothing is charged.
+- **Several restaurants, or several customers' accounts.**
+- **More than one promo per order.** The contract carries one code; stacking would need a contract change.
+- **Expiry of idempotency keys.**
+- **A web interface.** The API is ready for one.
+- **Several saved drafts in the CLI.** One draft and one pending send are kept.
+
+No slice was dropped from the plan. The cut order in `docs/PLAN.md` (timer, resume, trimmed promos) was not needed.
 
 ## AI usage
-_Written in task 9._
+This was built with Claude Code as a pair agent. The author set the requirements, chose the option in each design question, reviewed the ADRs, and decided when each slice was committed and merged. The agent drafted the ADRs and the README, wrote the tests before the code under the rules in `AGENTS.md`, ran the test suites and the Docker checks, and reported the results. Where a test or a check failed, the cause was fixed and the check was run again. The agent made each commit only when the author asked for it.
+
+## Fresh clone check
+The write-up was checked from a clean clone of `main` on 2026-12-29, in a new folder outside the working copy. Results are recorded in the write-up commit message and in `docs/tasks.md`.
