@@ -10,7 +10,9 @@ public sealed record ToppingCategory(string Code, string Name, decimal PercentOf
 public sealed record Topping(string Code, string Name, string CategoryCode, bool AllowsDouble);
 
 // The whole menu as stored. Order matches the seed file so the menu displays in a stable order.
+// TaxRatePercent is menu data too (ADR-0004, ADR-0007), so a tax change is a seed change.
 public sealed record Menu(
     IReadOnlyList<Size> Sizes,
     IReadOnlyList<ToppingCategory> ToppingCategories,
-    IReadOnlyList<Topping> Toppings);
+    IReadOnlyList<Topping> Toppings,
+    decimal TaxRatePercent);

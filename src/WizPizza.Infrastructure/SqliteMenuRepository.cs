@@ -28,7 +28,12 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
         CREATE TABLE IF NOT EXISTS seed_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             version INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL);
         """;
+
+    private const string TaxRateKey = "tax_rate_percent";
 
     private readonly SqliteConnection _connection;
 
@@ -81,7 +86,16 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
             }
         }
 
-        return new Menu(sizes, categories, toppings);
+        decimal taxRate;
+        await using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT value FROM settings WHERE key = @key";
+            command.Parameters.AddWithValue("@key", TaxRateKey);
+            var value = await command.ExecuteScalarAsync(cancellationToken);
+            taxRate = value is string text ? ParseDecimal(text) : 0m;
+        }
+
+        return new Menu(sizes, categories, toppings, taxRate);
     }
 
     public async Task<int?> GetSeedVersionAsync(CancellationToken cancellationToken = default)
@@ -133,6 +147,14 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
                 ("@code", topping.Code), ("@name", topping.Name), ("@category", topping.CategoryCode),
                 ("@double", topping.AllowsDouble ? 1 : 0), ("@order", i));
         }
+
+        await ExecuteAsync(
+            """
+            INSERT INTO settings (key, value) VALUES (@key, @value)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            transaction, cancellationToken,
+            ("@key", TaxRateKey), ("@value", FormatDecimal(seed.TaxRatePercent)));
 
         await ExecuteAsync(
             """

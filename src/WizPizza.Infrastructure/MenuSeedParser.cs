@@ -23,6 +23,11 @@ public static class MenuSeedParser
 
         if (file is null) throw new MenuSeedException("Menu seed is empty.");
         if (file.Version < 1) throw new MenuSeedException($"Menu seed version must be 1 or more, found {file.Version}.");
+        if (file.TaxRatePercent is null) throw new MenuSeedException("Menu seed must have a taxRatePercent.");
+        if (file.TaxRatePercent < 0 || file.TaxRatePercent >= 100)
+        {
+            throw new MenuSeedException($"taxRatePercent must be from 0 up to 100, found {file.TaxRatePercent}.");
+        }
 
         var sizes = (file.Sizes ?? []).Select(s => new Size(s.Code, s.Name, s.Price)).ToList();
         var categories = (file.ToppingCategories ?? []).Select(c => new ToppingCategory(c.Code, c.Name, c.PercentOfBasePrice)).ToList();
@@ -46,7 +51,7 @@ public static class MenuSeedParser
             }
         }
 
-        return new MenuSeed(file.Version, sizes, categories, toppings);
+        return new MenuSeed(file.Version, file.TaxRatePercent.Value, sizes, categories, toppings);
     }
 
     private static void EnsureUnique(string kind, IEnumerable<string> codes)
@@ -60,6 +65,7 @@ public static class MenuSeedParser
 
     private sealed record SeedFile(
         int Version,
+        decimal? TaxRatePercent,
         List<SizeSeed>? Sizes,
         List<CategorySeed>? ToppingCategories,
         List<ToppingSeed>? Toppings);

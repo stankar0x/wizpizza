@@ -25,7 +25,7 @@ app.MapPost("/quotes", async Task<IResult> (QuoteRequest request, QuoteOrder quo
 {
     try
     {
-        var quote = await quoteOrder.ExecuteAsync(QuoteMapping.ToLines(request));
+        var quote = await quoteOrder.ExecuteAsync(QuoteMapping.ToLines(request), QuoteMapping.ToTip(request.Tip));
         return Results.Ok(QuoteMapping.ToResponse(quote));
     }
     catch (InvalidOrderException ex)

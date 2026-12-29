@@ -46,10 +46,13 @@ _This section is written for someone who has never seen the project. Each step g
    ```
    Order:
      1. 1 x Small pizza: Pepperoni  $5.40
-   Total before tax and tip: $5.40
+   Subtotal: $5.40
+   Tax: $0.35
+   Tip: $0.00
+   Total: $5.75
    ```
-   Pricing check: a small pizza with one basic topping is $5.00 + 8% of $5.00 = $5.40.
-5. **Doubles and more lines.** Type `add 2 large double:pepperoni onions`. Expect `2 x Large pizza: Double Pepperoni, Onions  $29.76` and a total of $35.16 (with step 4's line). Check: one large double pepperoni plus onions is $12.00 + $1.92 + $0.96 = $14.88, times 2 = $29.76.
+   Pricing check: a small pizza with one basic topping is $5.00 + 8% of $5.00 = $5.40. Tax is 6.5% of $5.40, which is $0.351, rounded to $0.35.
+5. **Doubles and more lines.** Type `add 2 large double:pepperoni onions`. Expect `2 x Large pizza: Double Pepperoni, Onions  $29.76` and a subtotal of $35.16 (with step 4's line), tax of $2.29 and a total of $37.45. Check: one large double pepperoni plus onions is $12.00 + $1.92 + $0.96 = $14.88, times 2 = $29.76.
 6. **Remove a line.** Type `remove 1`. The small pizza goes and the total updates. Type `show` to see the order again. Type `remove 9` to see `No line 9.`
 7. **Invalid input.** Each of these is refused, and the order does not change:
    - `add 1 large double:onions` → `Order not changed:` then `Onions cannot be doubled.`
@@ -57,11 +60,18 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 10), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total. Start the service again to continue.
+8. **Service stopped.** Stop the service (step 13), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
-10. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
+10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
+11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
+12. **Invalid tips.** Each is refused and the previous tip stays:
+    - `tip 150%` → `Tip percentage cannot be more than 100.`
+    - `tip $600` → `Tip cannot be more than $500.00.`
+    - `tip $2.505` → `Tip must have at most 2 decimal places.`
+    - `tip lots` → `Tip must be like $2.50, 15%, or none.`
+13. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
 
-_Steps for tax and tip, promo codes, submitting, lifecycle, failure cases and reset are added by tasks 3 to 8._
+_Steps for promo codes, submitting, lifecycle, failure cases and reset are added by tasks 4 to 8._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._

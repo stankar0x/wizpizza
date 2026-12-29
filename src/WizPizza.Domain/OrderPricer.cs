@@ -3,7 +3,9 @@ namespace WizPizza.Domain;
 // Prices an order from the menu and enforces the order rules. Pure: no storage, no HTTP (ADR-0002).
 public static class OrderPricer
 {
-    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines)
+    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines) => Quote(menu, lines, Tip.None);
+
+    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines, Tip tip)
     {
         var errors = new List<string>();
 
@@ -18,6 +20,8 @@ public static class OrderPricer
             errors.AddRange(ValidateLine(menu, line));
         }
 
+        errors.AddRange(ValidateTip(tip));
+
         if (errors.Count > 0)
         {
             throw new InvalidOrderException(errors);
@@ -25,7 +29,43 @@ public static class OrderPricer
 
         var quotedLines = lines.Select(line => PriceLine(menu, line)).ToList();
         var subtotal = quotedLines.Sum(line => line.LineTotal);
-        return new OrderQuote(quotedLines, subtotal);
+
+        // ADR-0004: tax on the subtotal; a percentage tip on the bill (subtotal plus tax); the tip is not taxed.
+        var tax = Money.Round(subtotal * menu.TaxRatePercent / 100m);
+        var bill = subtotal + tax;
+        var tipAmount = tip.Kind switch
+        {
+            TipKind.Dollars => Money.Round(tip.Amount),
+            TipKind.Percent => Money.Round(bill * tip.Amount / 100m),
+            _ => 0m,
+        };
+
+        return new OrderQuote(quotedLines, subtotal, tax, tipAmount, bill + tipAmount);
+    }
+
+    private static IEnumerable<string> ValidateTip(Tip tip)
+    {
+        if (tip.Kind == TipKind.None) yield break;
+
+        if (tip.Amount < 0)
+        {
+            yield return "Tip cannot be negative.";
+        }
+
+        if (decimal.Round(tip.Amount, 2) != tip.Amount)
+        {
+            yield return "Tip must have at most 2 decimal places.";
+        }
+
+        if (tip.Kind == TipKind.Dollars && tip.Amount > OrderRules.MaxTipDollars)
+        {
+            yield return "Tip cannot be more than $500.00.";
+        }
+
+        if (tip.Kind == TipKind.Percent && tip.Amount > OrderRules.MaxTipPercent)
+        {
+            yield return "Tip percentage cannot be more than 100.";
+        }
     }
 
     private static IEnumerable<string> ValidateLine(Menu menu, LineItem line)

@@ -5,17 +5,19 @@ using WizPizza.Contracts;
 namespace WizPizza.Cli;
 
 // The interactive order builder. Reads commands from input and writes to output, so a test can script a session.
-// The order is held here as the customer builds it; every change is priced by the service before it is kept.
+// The order and tip are held here as the customer builds them; every change is priced by the service before it is kept.
 public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter output)
 {
     private List<LineItemDto> _order = [];
+    private TipDto _tip = new("none", 0m);
     private decimal? _lastTotal;
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
-        output.WriteLine("WizPizza order builder. Commands: menu, add, remove, show, quit.");
+        output.WriteLine("WizPizza order builder. Commands: menu, add, remove, tip, show, quit.");
         output.WriteLine("  add <quantity> <size> [toppings]   e.g. add 2 large double:pepperoni onions");
         output.WriteLine("  remove <line-number>");
+        output.WriteLine("  tip $<amount> | tip <percent>% | tip none");
 
         string? line;
         while ((line = await input.ReadLineAsync(cancellationToken)) is not null)
@@ -38,6 +40,9 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
                     break;
                 case "remove":
                     await RemoveAsync(args, cancellationToken);
+                    break;
+                case "tip":
+                    await TipAsync(args, cancellationToken);
                     break;
                 case "show":
                     await ShowOrderAsync(cancellationToken);
@@ -65,7 +70,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 
         var toppings = args[2..].Select(ParseTopping).ToList();
         var line = new LineItemDto(args[1].ToLowerInvariant(), quantity, toppings);
-        await QuoteAndKeepAsync([.. _order, line], cancellationToken);
+        await QuoteAndKeepAsync([.. _order, line], _tip, cancellationToken);
     }
 
     private async Task RemoveAsync(string[] args, CancellationToken cancellationToken)
@@ -83,7 +88,32 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         }
 
         var remaining = _order.Where((_, index) => index != number - 1).ToList();
-        await QuoteAndKeepAsync(remaining, cancellationToken);
+        await QuoteAndKeepAsync(remaining, _tip, cancellationToken);
+    }
+
+    private async Task TipAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 1)
+        {
+            output.WriteLine("Usage: tip $<amount> | tip <percent>% | tip none");
+            return;
+        }
+
+        var tip = ParseTip(args[0]);
+        if (tip is null)
+        {
+            output.WriteLine("Tip must be like $2.50, 15%, or none.");
+            return;
+        }
+
+        if (_order.Count == 0)
+        {
+            _tip = tip;
+            output.WriteLine($"Tip set to {DescribeTip(tip)}. Add pizzas to see the total.");
+            return;
+        }
+
+        await QuoteAndKeepAsync(_order, tip, cancellationToken);
     }
 
     private async Task ShowOrderAsync(CancellationToken cancellationToken)
@@ -94,12 +124,12 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             return;
         }
 
-        await QuoteAndKeepAsync(_order, cancellationToken);
+        await QuoteAndKeepAsync(_order, _tip, cancellationToken);
     }
 
-    // Prices the candidate order. If the service accepts it, it becomes the order. If the service refuses it, the
-    // order stays as it was. If the service cannot be reached, the change is kept and the last total is marked out of date.
-    private async Task QuoteAndKeepAsync(List<LineItemDto> candidate, CancellationToken cancellationToken)
+    // Prices the candidate order with the candidate tip. If the service accepts both, they become the order.
+    // If it refuses them, nothing changes. If it cannot be reached, the change is kept and the last total is marked out of date.
+    private async Task QuoteAndKeepAsync(List<LineItemDto> candidate, TipDto tip, CancellationToken cancellationToken)
     {
         if (candidate.Count == 0)
         {
@@ -111,9 +141,10 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 
         try
         {
-            var quote = await api.QuoteAsync(new QuoteRequest(candidate), cancellationToken);
+            var quote = await api.QuoteAsync(new QuoteRequest(candidate, tip), cancellationToken);
             _order = candidate;
-            _lastTotal = quote.Subtotal;
+            _tip = tip;
+            _lastTotal = quote.Total;
             PrintOrder(quote);
         }
         catch (OrderRejectedException ex)
@@ -127,10 +158,11 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         catch (HttpRequestException)
         {
             _order = candidate;
+            _tip = tip;
             output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. The total is out of date.");
             if (_lastTotal is { } last)
             {
-                output.WriteLine($"Last known total before tax and tip: {FormatPrice(last)}");
+                output.WriteLine($"Last known total: {FormatPrice(last)}");
             }
         }
     }
@@ -143,7 +175,10 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             output.WriteLine($"  {i + 1}. {quote.Lines[i].Description}  {FormatPrice(quote.Lines[i].LineTotal)}");
         }
 
-        output.WriteLine($"Total before tax and tip: {FormatPrice(quote.Subtotal)}");
+        output.WriteLine($"Subtotal: {FormatPrice(quote.Subtotal)}");
+        output.WriteLine($"Tax: {FormatPrice(quote.Tax)}");
+        output.WriteLine($"Tip: {FormatPrice(quote.Tip)}");
+        output.WriteLine($"Total: {FormatPrice(quote.Total)}");
     }
 
     private static ToppingChoiceDto ParseTopping(string token)
@@ -153,6 +188,35 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         var code = (isDouble ? token[doublePrefix.Length..] : token).ToLowerInvariant();
         return new ToppingChoiceDto(code, isDouble);
     }
+
+    // "$2.50" is dollars, "15%" is a percentage of the bill, "none" removes the tip. Anything else is not a tip.
+    private static TipDto? ParseTip(string token)
+    {
+        var text = token.ToLowerInvariant();
+        if (text == "none") return new TipDto("none", 0m);
+
+        if (text.StartsWith('$') && TryDecimal(text[1..], out var dollars))
+        {
+            return new TipDto("dollars", dollars);
+        }
+
+        if (text.EndsWith('%') && TryDecimal(text[..^1], out var percent))
+        {
+            return new TipDto("percent", percent);
+        }
+
+        return null;
+    }
+
+    private static bool TryDecimal(string text, out decimal value) =>
+        decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
+
+    private static string DescribeTip(TipDto tip) => tip.Type switch
+    {
+        "dollars" => FormatPrice(tip.Amount),
+        "percent" => $"{tip.Amount.ToString(CultureInfo.InvariantCulture)}%",
+        _ => "none",
+    };
 
     private async Task ShowMenuAsync(CancellationToken cancellationToken)
     {

@@ -9,14 +9,35 @@ public sealed record LineItem(string SizeCode, int Quantity, IReadOnlyList<Toppi
 // A priced line. LineTotal is the amount the customer sees, already rounded to cents (ADR-0003).
 public sealed record QuotedLine(string Description, decimal LineTotal);
 
-// The priced order. Subtotal is the sum of the shown line totals, so the receipt adds up.
-public sealed record OrderQuote(IReadOnlyList<QuotedLine> Lines, decimal Subtotal);
+public enum TipKind
+{
+    None,
+    Dollars,
+    Percent,
+}
 
-// Limits that are fixed rules for the restaurant (ADR-0006). Menu data cannot change them.
+// A tip as the customer entered it: an amount of dollars, or a percentage of the bill (ADR-0004).
+public sealed record Tip(TipKind Kind, decimal Amount)
+{
+    public static readonly Tip None = new(TipKind.None, 0m);
+}
+
+// The priced order. Subtotal is the sum of the shown line totals, so the receipt adds up.
+// Total is Subtotal + Tax + TipAmount, each already rounded.
+public sealed record OrderQuote(
+    IReadOnlyList<QuotedLine> Lines,
+    decimal Subtotal,
+    decimal Tax,
+    decimal TipAmount,
+    decimal Total);
+
+// Limits that are fixed rules for the restaurant (ADR-0006, ADR-0004). Menu data cannot change them.
 public static class OrderRules
 {
     public const int MaxPizzas = 50;
     public const int MaxToppingPortionsPerPizza = 20;
+    public const decimal MaxTipDollars = 500m;
+    public const decimal MaxTipPercent = 100m;
 }
 
 // Raised when an order breaks a rule. Errors lists every problem found, each with a message for the customer.
