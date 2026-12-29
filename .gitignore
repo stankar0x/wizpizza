@@ -1,0 +1,18 @@
+# .NET build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+
+# SQLite databases and local data (the service volume and CLI state)
+*.db
+*.db-shm
+*.db-wal
+data/
+
+# Local-only files
+.env
+.claude/
+docs/*.docx
