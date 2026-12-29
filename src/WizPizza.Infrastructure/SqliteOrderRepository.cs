@@ -103,6 +103,29 @@ public sealed class SqliteOrderRepository : IOrderRepository, IDisposable, IAsyn
         }
     }
 
+    public async Task<IReadOnlyList<PlacedOrder>> FindOpenAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT body FROM orders WHERE status IN ('NotStarted', 'Started', 'ReadyForPickup')";
+
+            var orders = new List<PlacedOrder>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                orders.Add(JsonSerializer.Deserialize<PlacedOrder>(reader.GetString(0), Options)!);
+            }
+
+            return orders;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     // One conditional write: it applies only if the stored version is still the one the change was based on (ADR-0008).
     public async Task<bool> TryReplaceAsync(PlacedOrder order, int expectedVersion, CancellationToken cancellationToken = default)
     {

@@ -21,6 +21,14 @@ builder.Services.AddSingleton<QuoteOrder>();
 builder.Services.AddSingleton<SubmitOrder>();
 builder.Services.AddSingleton<ManageOrder>();
 
+// Optional timer (slice 7, ADR-0009): off unless --auto-advance <duration> is given.
+var autoAdvance = builder.Configuration["auto-advance"];
+if (autoAdvance is not null)
+{
+    builder.Services.AddSingleton(new AutoAdvanceOptions(AutoAdvanceInterval.Parse(autoAdvance)));
+    builder.Services.AddHostedService<AutoAdvanceService>();
+}
+
 var app = builder.Build();
 
 // The container does not reliably dispose instances it was handed by a factory, so the repositories are
