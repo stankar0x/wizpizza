@@ -60,7 +60,7 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 16), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
+8. **Service stopped.** Stop the service (step 17), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
 10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
 11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
@@ -72,9 +72,13 @@ _This section is written for someone who has never seen the project. Each step g
 13. **Promo ILOVEPIZZA.** Type `promo ILOVEPIZZA` with `add 4 small` on the order. Expect `Discount (ILOVEPIZZA): -$2.00`, `Tax: $1.17` and `Total: $19.17`. The discount comes off before tax: $18.00 taxable, 6.5% of that is $1.17.
 14. **Promo SAVE5.** Type `promo none`, then `add 1 small` to make the order $25.00 with `add 4 small`. Type `promo SAVE5`: expect `Discount (SAVE5): -$5.00`. The code is not case-sensitive, so `promo save5` works too. SAVE5 needs the subtotal to be over $20.00: with only $20.00 of pizza (for example `add 4 small`), expect `Note: SAVE5 is not applied: the order must be over $20.00 before tax.` and no discount. The code stays on the order and applies again once the order is over $20.00.
 15. **One promo per order.** With SAVE5 on the order, type `promo ILOVEPIZZA`. Expect `Only one promo code per order. Remove SAVE5 with 'promo none' first.` Type `promo none` to remove it.
-16. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
+16. **Send an order.** Start the service (step 2) and in the order builder build `add 1 small pepperoni` (the total is $5.75). Type `send`. Expect `Order sent. Your order number is <id>. Status: Not Started.`, where `<id>` is a 32-character hex string. The order is now stored in the service.
+    - **Price change.** The CLI always quotes first, so a stale total is hard to produce by hand. Use curl with a total that does not match the menu: `curl -i -X POST http://localhost:8080/orders -H "Content-Type: application/json" -H "Idempotency-Key: check-price-1" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}],\"expectedTotal\":4.00}"` returns HTTP 409 with `"The price changed. Review the new total and send again."` and the current quote (total 5.75). Nothing is stored.
+    - **Retry without duplicates.** Send the curl request above with a correct `"expectedTotal":5.75` and `Idempotency-Key: check-retry-1`, twice. The first returns HTTP 201 with an order ID; the second returns HTTP 200 with the same ID. Then send the same key with a different body (for example `"size":"large"`, `"expectedTotal":13.00`) and expect HTTP 409 with `"Idempotency-Key was already used for a different order."`.
+    - **Restart keeps orders.** Run `docker compose restart api`, wait five seconds, and repeat the retry above. The ID is unchanged, so the order survived the restart.
+17. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
 
-_Steps for submitting, lifecycle, failure cases and reset are added by tasks 5 to 8._
+_Steps for lifecycle (query, edit, cancel, kitchen), failure cases and reset are added by tasks 6 to 8._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._

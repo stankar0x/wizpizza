@@ -21,3 +21,11 @@ Customers on unreliable connections retry after timeouts. A retry must not creat
 - Idempotency keys are stored with the order; they are not reused across orders.
 - Retry safety depends on the client keeping the key until it receives an order ID.
 - SQLite serialises writes; that is sufficient for one restaurant.
+
+## Built (task 5)
+- Table `orders`: `id` (primary key, a Guid in "N" form), `idempotency_key` (unique), `fingerprint`, `status`, `version`, and the order body as JSON.
+- The fingerprint is a SHA-256 of the canonical JSON of the lines, tip and promo code (not the expected total).
+- `POST /orders` order of checks: missing key → 400; key already stored → same fingerprint returns 200 with the original order, different fingerprint returns 409; otherwise the order is priced, and an expected total that does not match returns 409 with the new quote. A new order returns 201.
+- `AddIfNewKeyAsync` uses `INSERT ... ON CONFLICT(idempotency_key) DO NOTHING`. If the insert affects no row, a concurrent request with the same key won, and the replay path reads the stored order.
+- The repository serialises access through a gate, so the replay read and the insert do not interleave.
+- Update and cancel (`version` checks, the conditional `UPDATE`) are not built yet; they are task 6.

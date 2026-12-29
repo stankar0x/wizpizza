@@ -17,6 +17,31 @@ public sealed class OrderServiceClient
         await _http.GetFromJsonAsync<MenuResponse>("/menu", cancellationToken)
         ?? throw new InvalidOperationException("The order service returned an empty menu.");
 
+    // Places the order. The key identifies this submission: send the same key again to retry (ADR-0008).
+    // Throws OrderRejectedException (400), OrderConflictException (409), or HttpRequestException when it cannot be reached.
+    public async Task<SubmitOrderResponse> SubmitOrderAsync(SubmitOrderRequest request, string idempotencyKey, CancellationToken cancellationToken = default)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/orders") { Content = JsonContent.Create(request) };
+        message.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var response = await _http.SendAsync(message, cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(cancellationToken);
+            throw new OrderRejectedException(error?.Errors ?? ["The order was rejected."]);
+        }
+
+        if (response.StatusCode == HttpStatusCode.Conflict)
+        {
+            var conflict = await response.Content.ReadFromJsonAsync<ConflictResponse>(cancellationToken);
+            throw new OrderConflictException(conflict?.Errors ?? ["The order conflicts with an earlier one."], conflict?.Quote);
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<SubmitOrderResponse>(cancellationToken)
+            ?? throw new InvalidOperationException("The order service returned an empty order.");
+    }
+
     // Throws OrderRejectedException when the service refuses the order, and HttpRequestException when it cannot be reached.
     public async Task<QuoteResponse> QuoteAsync(QuoteRequest request, CancellationToken cancellationToken = default)
     {

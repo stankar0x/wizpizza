@@ -26,3 +26,16 @@ public sealed record QuotedLineDto(string Description, decimal LineTotal);
 
 // Body of a 400 response: every problem with the order, each as a message for the customer.
 public sealed record ErrorResponse(IReadOnlyList<string> Errors);
+
+// Wire format for POST /orders. ExpectedTotal is the total the customer confirmed; the service refuses the order if it differs.
+// The Idempotency-Key header identifies the submission, so a retry returns the same order (ADR-0008).
+public sealed record SubmitOrderRequest(
+    IReadOnlyList<LineItemDto>? Lines,
+    TipDto? Tip,
+    string? PromoCode,
+    decimal ExpectedTotal);
+
+public sealed record SubmitOrderResponse(string OrderId, string Status, QuoteResponse Quote);
+
+// Body of a 409 response. Quote is present when the price changed, so the customer can review the new total.
+public sealed record ConflictResponse(IReadOnlyList<string> Errors, QuoteResponse? Quote);

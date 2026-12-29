@@ -12,11 +12,23 @@ var seedPath = builder.Configuration["WIZPIZZA_SEED_PATH"] ?? "seed/menu.json";
 var menuRepository = await SqliteMenuRepository.OpenAsync($"Data Source={databasePath}");
 await new MenuSeedImporter(menuRepository).ImportAsync(await File.ReadAllTextAsync(seedPath));
 
-// A factory registration, so the container owns the repository and closes the database when the host is disposed.
+// Orders live in the same database file, on their own connection (ADR-0008).
+var orderRepository = await SqliteOrderRepository.OpenAsync($"Data Source={databasePath}");
+
 builder.Services.AddSingleton<IMenuRepository>(_ => menuRepository);
+builder.Services.AddSingleton<IOrderRepository>(_ => orderRepository);
 builder.Services.AddSingleton<QuoteOrder>();
+builder.Services.AddSingleton<SubmitOrder>();
 
 var app = builder.Build();
+
+// The container does not reliably dispose instances it was handed by a factory, so the repositories are
+// closed explicitly when the host stops. Otherwise the database file stays locked (and tests cannot delete it).
+app.Lifetime.ApplicationStopped.Register(() =>
+{
+    orderRepository.Dispose();
+    menuRepository.Dispose();
+});
 
 app.MapGet("/menu", async (IMenuRepository menu) =>
     MenuMapping.ToResponse(await menu.GetMenuAsync()));
@@ -25,12 +37,51 @@ app.MapPost("/quotes", async Task<IResult> (QuoteRequest request, QuoteOrder quo
 {
     try
     {
-        var quote = await quoteOrder.ExecuteAsync(QuoteMapping.ToLines(request), QuoteMapping.ToTip(request.Tip), request.PromoCode);
+        var quote = await quoteOrder.ExecuteAsync(QuoteMapping.ToLines(request.Lines), QuoteMapping.ToTip(request.Tip), request.PromoCode);
         return Results.Ok(QuoteMapping.ToResponse(quote));
     }
     catch (InvalidOrderException ex)
     {
         return Results.BadRequest(new ErrorResponse(ex.Errors));
+    }
+});
+
+// The client sends a key it generated for this submission, and repeats the same key on a retry (ADR-0008).
+app.MapPost("/orders", async Task<IResult> (HttpRequest http, SubmitOrderRequest request, SubmitOrder submitOrder) =>
+{
+    var key = http.Headers["Idempotency-Key"].ToString().Trim();
+    if (key.Length == 0)
+    {
+        return Results.BadRequest(new ErrorResponse(["Idempotency-Key header is required."]));
+    }
+
+    try
+    {
+        var result = await submitOrder.ExecuteAsync(
+            key,
+            QuoteMapping.ToLines(request.Lines),
+            QuoteMapping.ToTip(request.Tip),
+            request.PromoCode,
+            request.ExpectedTotal);
+
+        var body = OrderMapping.ToSubmitResponse(result.Order);
+        return result.IsReplay
+            ? Results.Ok(body)
+            : Results.Created($"/orders/{result.Order.Id}", body);
+    }
+    catch (InvalidOrderException ex)
+    {
+        return Results.BadRequest(new ErrorResponse(ex.Errors));
+    }
+    catch (IdempotencyKeyConflictException ex)
+    {
+        return Results.Conflict(new ConflictResponse([ex.Message], null));
+    }
+    catch (PriceChangedException ex)
+    {
+        return Results.Conflict(new ConflictResponse(
+            ["The price changed. Review the new total and send again."],
+            QuoteMapping.ToResponse(ex.Quote)));
     }
 });
 

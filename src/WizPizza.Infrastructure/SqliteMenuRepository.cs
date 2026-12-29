@@ -6,7 +6,7 @@ using WizPizza.Domain;
 namespace WizPizza.Infrastructure;
 
 // SQLite implementation of IMenuRepository. Prices are stored as text so decimal values stay exact (ADR-0003).
-public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
+public sealed class SqliteMenuRepository : IMenuRepository, IDisposable, IAsyncDisposable
 {
     private const string Schema = """
         CREATE TABLE IF NOT EXISTS sizes (
@@ -201,9 +201,16 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
         await transaction.CommitAsync(cancellationToken);
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await _connection.DisposeAsync();
+        Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    // Synchronous too, because the host's synchronous shutdown path only disposes IDisposable services.
+    public void Dispose()
+    {
+        _connection.Dispose();
         // Pooled connections keep the database file open; clear the pool so the file is released.
         SqliteConnection.ClearPool(_connection);
     }

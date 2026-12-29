@@ -6,8 +6,8 @@ namespace WizPizza.Api;
 // Converts between the wire format and domain types for quotes.
 public static class QuoteMapping
 {
-    public static IReadOnlyList<LineItem> ToLines(QuoteRequest request) =>
-        (request.Lines ?? [])
+    public static IReadOnlyList<LineItem> ToLines(IReadOnlyList<LineItemDto>? lines) =>
+        (lines ?? [])
             .Select(line => new LineItem(
                 line.Size,
                 line.Quantity,
