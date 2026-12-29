@@ -2,7 +2,7 @@
 
 Running total for the build. The full task definitions are in [PLAN.md](PLAN.md#tasks-vertical-slices); this file tracks status only.
 
-**Done: 9 of 10** (slice 0 plus slices 1–8). **Left: 1** (slice 9).
+**Done: 10 of 10** (slice 0 plus slices 1–9). **Left: 0.**
 
 | # | Task | Branch | Status | Commits on `main` |
 |---|---|---|---|---|
@@ -15,7 +15,7 @@ Running total for the build. The full task definitions are in [PLAN.md](PLAN.md#
 | 6 | Order lifecycle | `feat/order-lifecycle` | Done | `ecbe959`, `eebcd0b` |
 | 7 | Auto-advance timer | `feat/auto-advance` | Done | `3dbc7bb`, `18b9c9b` |
 | 8 | Resume after restart | `feat/resume-after-restart` | Done | `e2c14ad`, `7964012` |
-| 9 | Write-up | `docs/write-up` | Not started | |
+| 9 | Write-up | `docs/write-up` | Done | `55b3b57`, `6f3cf33` |
 
 ## Cut order if time runs short
 
