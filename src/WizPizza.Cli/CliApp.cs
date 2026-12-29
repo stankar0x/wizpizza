@@ -34,6 +34,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         output.WriteLine("  remove <line-number>");
         output.WriteLine("  tip $<amount> | tip <percent>% | tip none");
         output.WriteLine("  promo <code> | promo none");
+        output.WriteLine("  promos | promos enable <code> | promos disable <code>");
         output.WriteLine("  send");
         output.WriteLine("  status <order-id> | edit <order-id> | save | cancel <order-id>");
         output.WriteLine("  kitchen advance <order-id>");
@@ -67,6 +68,9 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
                     break;
                 case "promo":
                     await PromoAsync(args, cancellationToken);
+                    break;
+                case "promos":
+                    await PromosAsync(args, cancellationToken);
                     break;
                 case "send":
                     await SendAsync(cancellationToken);
@@ -617,6 +621,48 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         "percent" => $"{tip.Amount.ToString(CultureInfo.InvariantCulture)}%",
         _ => "none",
     };
+
+    // ADR-0013: `promos` lists codes; `promos enable <code>` and `promos disable <code>` change one.
+    private async Task PromosAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length == 0)
+        {
+            try
+            {
+                foreach (var promo in await api.GetPromosAsync(cancellationToken))
+                {
+                    output.WriteLine($"  {promo.Code}  {(promo.Active ? "active" : "expired")}");
+                }
+            }
+            catch (HttpRequestException)
+            {
+                output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. Is it running?");
+            }
+            return;
+        }
+
+        var action = args[0].ToLowerInvariant();
+        if (args.Length != 2 || action is not ("enable" or "disable"))
+        {
+            output.WriteLine("Usage: promos enable <code> | promos disable <code>");
+            return;
+        }
+
+        var active = action == "enable";
+        try
+        {
+            var status = await api.SetPromoActiveAsync(args[1].ToUpperInvariant(), active, cancellationToken);
+            output.WriteLine($"{status.Code} is now {(status.Active ? "active" : "expired")}.");
+        }
+        catch (OrderRejectedException ex)
+        {
+            output.WriteLine(string.Join(Environment.NewLine, ex.Errors));
+        }
+        catch (HttpRequestException)
+        {
+            output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. Is it running?");
+        }
+    }
 
     private async Task ShowMenuAsync(CancellationToken cancellationToken)
     {

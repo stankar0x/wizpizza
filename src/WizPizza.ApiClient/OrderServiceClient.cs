@@ -61,6 +61,27 @@ public sealed class OrderServiceClient
             ?? throw new InvalidOperationException("The order service returned an empty order.");
     }
 
+    // ADR-0013. Lists every promo code with its active flag.
+    public async Task<IReadOnlyList<PromoStatusDto>> GetPromosAsync(CancellationToken cancellationToken = default) =>
+        await _http.GetFromJsonAsync<List<PromoStatusDto>>("/promos", cancellationToken)
+        ?? throw new InvalidOperationException("The order service returned no promo codes.");
+
+    // Enables (active: true) or disables (active: false) a promo code. An unknown code throws OrderRejectedException.
+    public async Task<PromoStatusDto> SetPromoActiveAsync(string code, bool active, CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PutAsJsonAsync($"/promos/{Uri.EscapeDataString(code)}", new SetPromoRequest(active), cancellationToken);
+
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+        {
+            var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(cancellationToken);
+            throw new OrderRejectedException(error?.Errors ?? ["The promo code was rejected."]);
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<PromoStatusDto>(cancellationToken)
+            ?? throw new InvalidOperationException("The order service returned an empty promo status.");
+    }
+
     // Throws OrderRejectedException when the service refuses the order, and HttpRequestException when it cannot be reached.
     public async Task<QuoteResponse> QuoteAsync(QuoteRequest request, CancellationToken cancellationToken = default)
     {

@@ -42,6 +42,21 @@ app.Lifetime.ApplicationStopped.Register(() =>
 app.MapGet("/menu", async (IMenuRepository menu) =>
     MenuMapping.ToResponse(await menu.GetMenuAsync()));
 
+// ADR-0013: list promo codes with their active flag, and enable or disable (expire) one.
+app.MapGet("/promos", async (IMenuRepository menu) =>
+    (await menu.GetMenuAsync()).Promos.Select(p => new PromoStatusDto(p.Code, p.Active)).ToList());
+
+app.MapPut("/promos/{code}", async Task<IResult> (string code, SetPromoRequest request, IMenuRepository menu) =>
+{
+    var normalized = code.Trim().ToUpperInvariant();
+    if (!await menu.SetPromoActiveAsync(normalized, request.Active))
+    {
+        return Results.NotFound(new ErrorResponse([$"Promo code {normalized} was not found."]));
+    }
+
+    return Results.Ok(new PromoStatusDto(normalized, request.Active));
+});
+
 app.MapPost("/quotes", async Task<IResult> (QuoteRequest request, QuoteOrder quoteOrder) =>
 {
     try

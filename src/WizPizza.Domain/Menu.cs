@@ -19,7 +19,8 @@ public enum PromoKind
 
 // A promo code (ADR-0005). Value is a percentage for PercentOff, or dollars for AmountOffOverSubtotal.
 // MinimumSubtotal is the pre-discount subtotal the order must be over; it is set only for AmountOffOverSubtotal.
-public sealed record Promo(string Code, PromoKind Kind, decimal Value, decimal? MinimumSubtotal);
+// Active is false for an expired code (ADR-0013); an expired code is refused, not applied.
+public sealed record Promo(string Code, PromoKind Kind, decimal Value, decimal? MinimumSubtotal, bool Active = true);
 
 // TaxRatePercent and promos are menu data too (ADR-0004, ADR-0005, ADR-0007), so a change to them is a seed change.
 public sealed record Menu(

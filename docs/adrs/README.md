@@ -15,3 +15,4 @@ Each file records one decision: context, the decision, and its consequences. Sta
 | [0009](0009-kitchen-endpoint-and-auto-advance.md) | Kitchen endpoint and optional auto-advance timer | Accepted |
 | [0010](0010-docker-service-cli-on-host.md) | Order service runs in Docker, CLI on the host | Accepted |
 | [0011](0011-tdd-and-git-workflow.md) | TDD and git workflow | Accepted |
+| [0013](0013-promo-code-expiry.md) | Promo code enable and disable (expiry) | Accepted |

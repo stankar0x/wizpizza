@@ -26,6 +26,34 @@ dotnet run --project src/WizPizza.Cli   # terminal 2: order builder
 dotnet test
 ```
 
+## Promo expiry tests (ADR-0013)
+These tests cover disabling (expiring) and enabling promo codes. Run them with `dotnet test`, or one project at a time with `dotnet test tests/<project>`.
+
+| Project | Test | What it proves |
+|---|---|---|
+| Domain | `An_expired_promo_is_refused_with_a_clear_message` | An expired code is refused with `Promo code X has expired.` |
+| Domain | `An_active_promo_is_still_applied` | An active code still gives its discount |
+| Domain | `A_promo_is_active_unless_it_says_otherwise` | A new promo defaults to active |
+| Domain | `An_expired_promo_does_not_change_an_order_without_a_promo` | An order with no code is priced as before |
+| Infrastructure | `A_promo_is_active_when_it_has_never_been_changed` | Codes with no stored state are active, so existing volumes work |
+| Infrastructure | `Disabling_a_promo_is_read_back_as_inactive_and_the_others_stay_active` | Disabling one code leaves the others active |
+| Infrastructure | `Enabling_a_disabled_promo_makes_it_active_again` | A disabled code can be turned back on |
+| Infrastructure | `Setting_the_flag_for_an_unknown_code_reports_not_found_and_changes_nothing` | An unknown code is reported and nothing is written |
+| Infrastructure | `A_seed_entry_with_enabled_false_starts_the_code_expired` | `"enabled": false` in the seed starts the code expired |
+| Infrastructure | `A_seed_upgrade_sets_the_enabled_flag_it_carries_over_an_earlier_api_change` | A higher seed version overrides an earlier API change |
+| Infrastructure | `Editing_enabled_without_raising_the_version_changes_nothing` | An edit to the seed does nothing until the version is raised |
+| Api | `Get_promos_lists_each_code_with_its_active_flag` | `GET /promos` shows each code's flag |
+| Api | `Disabling_a_promo_shows_it_as_inactive_and_refuses_it_in_a_quote` | `PUT /promos/{code}` expires a code, and a quote with it returns HTTP 400 |
+| Api | `Enabling_a_disabled_promo_applies_it_again` | Re-enabling restores the discount |
+| Api | `A_code_disabled_in_the_seed_is_listed_as_expired_and_refused` | `SUMMER20` from the seed is expired from the start |
+| Api | `Disabling_an_unknown_code_returns_not_found_with_a_message` | `PUT` on an unknown code returns HTTP 404 with a message |
+| Cli | `Promos_lists_each_code_as_active_or_expired` | `promos` prints each code with its state |
+| Cli | `Promos_disable_sends_the_flag_and_says_the_code_is_expired` | `promos disable` sends `active: false` and reports the result |
+| Cli | `Promos_enable_sends_the_flag_and_says_the_code_is_active` | `promos enable` sends `active: true` and reports the result |
+| Cli | `Promos_disable_of_an_unknown_code_shows_the_service_message` | The CLI shows the service's not-found message |
+| Cli | `Promos_without_a_service_says_it_cannot_be_reached` | The CLI reports an unreachable service |
+| Cli | `Promos_enable_without_a_code_prints_usage` | A missing code prints the usage line and sends nothing |
+
 ## Run and test it manually
 _This section is written for someone who has never seen the project. Each step gives the exact command and the result to expect. The build, test and Docker steps were checked from a fresh clone; see [Fresh clone check](#fresh-clone-check)._
 
@@ -91,6 +119,10 @@ _This section is written for someone who has never seen the project. Each step g
 24. **Run the automated tests.** From the repository root run `dotnet test`. Expect each of the four test projects (Domain, Infrastructure, Api, Cli) to end with `Passed!` and `Failed: 0`. The tests do not need the Docker service to be running.
 25. **Reset the data.** Run `docker compose down -v`. The `-v` deletes the `wizpizza-data` volume, so every order is removed. Run `docker compose up --build` again and `curl http://localhost:8080/menu`: the menu is loaded from the seed file again. An order from before the reset gives `Order <id> was not found.` for `status <id>`.
 26. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
+27. **Expire a promo code (ADR-0013).** Start the service (step 2) and open the order builder. Type `promos`. Expect `  ILOVEPIZZA  active`, `  SAVE5  active` and `  SUMMER20  expired` (the seed ships SUMMER20 disabled, see step 30). Type `promos disable SAVE5`. Expect `SAVE5 is now expired.` Then check the service directly: `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":4,\"toppings\":[]}],\"promoCode\":\"SAVE5\"}"` returns HTTP 400 with `{"errors":["Promo code SAVE5 has expired."]}`. An order that already has SAVE5 on it is refused the same way on its next quote, update or send, until `promo none` is typed.
+28. **Enable it again.** Type `promos enable SAVE5`. Expect `SAVE5 is now active.` Repeat the curl from step 27 with `"quantity":5` (a $25.00 subtotal, so SAVE5 qualifies). It now returns HTTP 200 with `"discount":5.00`. Type `promos` to check both codes show `active`.
+29. **Unknown codes and restarts.** Type `promos disable NOPE`. Expect `Promo code NOPE was not found.` A disabled code stays disabled across `docker compose down` and `docker compose up`, because the flag is stored on the `wizpizza-data` volume. Only `docker compose down -v` (step 25) re-enables every code.
+30. **The disabled code in the seed.** `seed/menu.json` ships `SUMMER20` (20% off) with `"enabled": false`, and its `version` is 4. Expect `curl http://localhost:8080/promos` to include `{"code":"SUMMER20","active":false}`, and `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":4,\"toppings\":[]}],\"promoCode\":\"SUMMER20\"}"` to return HTTP 400 with `{"errors":["Promo code SUMMER20 has expired."]}`. To expire or add codes yourself, change `enabled` or add an entry in `seed/menu.json`, then raise `"version"` (a seed is applied only when its version is higher than the stored one, so an edit without a higher version has no effect), then run `docker compose up --build`, because the seed is read when the image is built. A lower version is never applied; `docker compose down -v` removes the stored version and applies the seed again.
 
 ## Assumptions
 - **One restaurant, one service instance.** SQLite is written by one process, and the repository serialises its own access. Several service instances sharing one file would need a different store.

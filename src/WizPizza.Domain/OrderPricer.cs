@@ -31,6 +31,12 @@ public static class OrderPricer
             errors.Add($"Unknown promo code '{normalizedPromo}'.");
         }
 
+        // ADR-0013: an expired code is refused with a clear message, the same way as an unknown one.
+        if (promo is { Active: false })
+        {
+            errors.Add($"Promo code {promo.Code} has expired.");
+        }
+
         if (errors.Count > 0)
         {
             throw new InvalidOrderException(errors);
