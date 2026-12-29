@@ -74,7 +74,7 @@ public static class MenuSeedParser
                 throw new MenuSeedException($"Promo '{code}' percentage must be above 0 and at most 100.");
             }
 
-            return new Promo(code, kind, seed.Value, null);
+            return new Promo(code, kind, seed.Value, null, seed.Enabled ?? true);
         }
 
         if (seed.MinimumSubtotal is null)
@@ -87,7 +87,7 @@ public static class MenuSeedParser
             throw new MenuSeedException($"Promo '{code}' amount must be above zero.");
         }
 
-        return new Promo(code, kind, seed.Value, seed.MinimumSubtotal);
+        return new Promo(code, kind, seed.Value, seed.MinimumSubtotal, seed.Enabled ?? true);
     }
 
     private static void EnsureUnique(string kind, IEnumerable<string> codes)
@@ -113,5 +113,6 @@ public static class MenuSeedParser
 
     private sealed record ToppingSeed(string Code, string Name, string Category, bool AllowsDouble);
 
-    private sealed record PromoSeed(string Code, string Kind, decimal Value, decimal? MinimumSubtotal);
+    // Enabled is optional; when absent the code is enabled (ADR-0013).
+    private sealed record PromoSeed(string Code, string Kind, decimal Value, decimal? MinimumSubtotal, bool? Enabled = null);
 }

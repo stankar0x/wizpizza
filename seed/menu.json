@@ -1,9 +1,10 @@
 {
-  "version": 3,
+  "version": 4,
   "taxRatePercent": 6.5,
   "promoCodes": [
-    { "code": "ILOVEPIZZA", "kind": "percentOff", "value": 10 },
-    { "code": "SAVE5", "kind": "amountOffOverSubtotal", "value": 5.00, "minimumSubtotal": 20.00 }
+    { "code": "ILOVEPIZZA", "kind": "percentOff", "value": 10, "enabled": true },
+    { "code": "SAVE5", "kind": "amountOffOverSubtotal", "value": 5.00, "minimumSubtotal": 20.00, "enabled": true },
+    { "code": "SUMMER20", "kind": "percentOff", "value": 20, "enabled": false }
   ],
   "sizes": [
     { "code": "small",  "name": "Small",  "price": 5.00 },

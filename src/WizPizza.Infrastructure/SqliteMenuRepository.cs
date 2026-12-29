@@ -37,6 +37,9 @@ public sealed class SqliteMenuRepository : IMenuRepository, IDisposable, IAsyncD
             value TEXT NOT NULL,
             minimum_subtotal TEXT NULL,
             sort_order INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS promo_states (
+            code TEXT PRIMARY KEY,
+            active INTEGER NOT NULL);
         """;
 
     private const string TaxRateKey = "tax_rate_percent";
@@ -104,17 +107,48 @@ public sealed class SqliteMenuRepository : IMenuRepository, IDisposable, IAsyncD
         var promos = new List<Promo>();
         await using (var command = _connection.CreateCommand())
         {
-            command.CommandText = "SELECT code, kind, value, minimum_subtotal FROM promo_codes ORDER BY sort_order";
+            // ADR-0013: a code with no row in promo_states is active.
+            command.CommandText = """
+                SELECT c.code, c.kind, c.value, c.minimum_subtotal, COALESCE(s.active, 1)
+                FROM promo_codes c LEFT JOIN promo_states s ON s.code = c.code
+                ORDER BY c.sort_order
+                """;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 var kind = Enum.Parse<PromoKind>(reader.GetString(1));
                 var minimum = reader.IsDBNull(3) ? (decimal?)null : ParseDecimal(reader.GetString(3));
-                promos.Add(new Promo(reader.GetString(0), kind, ParseDecimal(reader.GetString(2)), minimum));
+                promos.Add(new Promo(reader.GetString(0), kind, ParseDecimal(reader.GetString(2)), minimum, reader.GetInt64(4) != 0));
             }
         }
 
         return new Menu(sizes, categories, toppings, taxRate, promos);
+    }
+
+    // ADR-0013: returns false when no promo has that code. The seed never writes promo_states, so it cannot re-enable a code.
+    public async Task<bool> SetPromoActiveAsync(string code, bool active, CancellationToken cancellationToken = default)
+    {
+        var normalized = code.Trim().ToUpperInvariant();
+
+        await using (var exists = _connection.CreateCommand())
+        {
+            exists.CommandText = "SELECT COUNT(*) FROM promo_codes WHERE code = @code";
+            exists.Parameters.AddWithValue("@code", normalized);
+            if (Convert.ToInt64(await exists.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) == 0)
+            {
+                return false;
+            }
+        }
+
+        await using var command = _connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO promo_states (code, active) VALUES (@code, @active)
+            ON CONFLICT(code) DO UPDATE SET active = excluded.active
+            """;
+        command.Parameters.AddWithValue("@code", normalized);
+        command.Parameters.AddWithValue("@active", active ? 1 : 0);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return true;
     }
 
     public async Task<int?> GetSeedVersionAsync(CancellationToken cancellationToken = default)
@@ -180,6 +214,18 @@ public sealed class SqliteMenuRepository : IMenuRepository, IDisposable, IAsyncD
                 ("@code", promo.Code), ("@kind", promo.Kind.ToString()), ("@value", FormatDecimal(promo.Value)),
                 ("@minimum", promo.MinimumSubtotal is { } minimum ? FormatDecimal(minimum) : (object)DBNull.Value),
                 ("@order", i));
+        }
+
+        // ADR-0013 amendment: the seed sets each promo's enabled flag when it applies a version.
+        foreach (var promo in seed.Promos)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO promo_states (code, active) VALUES (@code, @active)
+                ON CONFLICT(code) DO UPDATE SET active = excluded.active
+                """,
+                transaction, cancellationToken,
+                ("@code", promo.Code), ("@active", promo.Active ? 1 : 0));
         }
 
         await ExecuteAsync(

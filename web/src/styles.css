@@ -1,0 +1,11 @@
+/* Layout only: alignment and the navigation. No other styling (ADR-0012). */
+body { font-family: sans-serif; margin: 0; }
+.page { max-width: 48rem; margin: 0 auto; padding: 1rem; }
+nav { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+label { display: inline-flex; gap: 0.25rem; align-items: center; }
+/* The toppings sit beside the form, so they can be ticked before Add (clicks before typing). */
+.builder { display: flex; flex-wrap: wrap; gap: 2rem; align-items: flex-start; }
+.form { display: flex; flex-direction: column; gap: 0.5rem; }
+.toppings { display: flex; flex-direction: column; gap: 0.25rem; }
+.topping { display: flex; gap: 0.75rem; }

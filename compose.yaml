@@ -5,6 +5,14 @@ services:
       - "8080:8080"
     volumes:
       - wizpizza-data:/data
+  web:
+    # Optional: started only with --profile web (ADR-0012).
+    profiles: ["web"]
+    build: ./web
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
 
 volumes:
   wizpizza-data:

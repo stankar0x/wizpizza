@@ -17,6 +17,13 @@ Running total for the build. The full task definitions are in [PLAN.md](PLAN.md#
 | 8 | Resume after restart | `feat/resume-after-restart` | Done | `e2c14ad`, `7964012` |
 | 9 | Write-up | `docs/write-up` | Done | `55b3b57`, `6f3cf33` |
 
+## Bonus (not in the plan)
+
+| # | Task | Branch | Status | Commits on `main` |
+|---|---|---|---|---|
+| B | Web UI in TypeScript and React (ADR-0012) | `feat/web-ui` | In progress (UI tests pass; container build not verified yet) | |
+| C | Promo codes can be enabled and disabled (expired) from the seed, the API and the CLI. Showcases adding a feature through every layer without changing the order rules (ADR-0013) | `feat/promo-expiry` | Built and tested: 192 service tests pass; seed version 4 with `SUMMER20` disabled; web UI screen not yet; commit and merge pending | |
+
 ## Cut order if time runs short
 
 1. Slice 7 (auto-advance timer)
