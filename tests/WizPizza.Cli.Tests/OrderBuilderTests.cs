@@ -193,8 +193,23 @@ public class OrderBuilderTests
         // Once this many quotes have been sent, every further request fails as if the service were down.
         public int? FailAfterQuotes { get; init; }
 
+        public List<(string Key, string Body)> OrderPosts { get; } = [];
+
+        // When set, the next order post is dropped as if the connection timed out.
+        public bool FailNextOrderPost { get; set; }
+
+        // When set, the next order post is refused because the price has changed to this total.
+        public decimal? ChangedTotalOnce { get; set; }
+
+        private readonly Dictionary<string, string> _orderIdsByKey = [];
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (request.RequestUri!.AbsolutePath == "/orders")
+            {
+                return await HandleOrderAsync(request, cancellationToken);
+            }
+
             if (FailAfterQuotes is { } limit && QuoteBodies.Count >= limit)
             {
                 throw new HttpRequestException("connection refused");
@@ -229,6 +244,33 @@ public class OrderBuilderTests
             var discount = promo == "SAVE5" ? 5.00m : 0m;
             var quote = new QuoteResponse(subtotal, 0m, 0m, subtotal - discount, lines, discount, discount > 0 ? promo : null, null);
             return Json(HttpStatusCode.OK, quote);
+        }
+
+        private async Task<HttpResponseMessage> HandleOrderAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            var key = request.Headers.GetValues("Idempotency-Key").Single();
+
+            // The order reaches the service even when the reply is lost; that is the timeout the retry must survive.
+            OrderPosts.Add((key, body));
+            if (FailNextOrderPost)
+            {
+                FailNextOrderPost = false;
+                throw new HttpRequestException("connection refused");
+            }
+
+            var total = JsonDocument.Parse(body).RootElement.GetProperty("expectedTotal").GetDecimal();
+            if (ChangedTotalOnce is { } changed)
+            {
+                ChangedTotalOnce = null;
+                var current = new QuoteResponse(changed, 0m, 0m, changed, []);
+                return Json(HttpStatusCode.Conflict, new ConflictResponse(["The price changed. Review the new total and send again."], current));
+            }
+
+            var isReplay = _orderIdsByKey.ContainsKey(key);
+            if (!isReplay) _orderIdsByKey[key] = $"ORD-{_orderIdsByKey.Count + 1}";
+            var response = new SubmitOrderResponse(_orderIdsByKey[key], "Not Started", new QuoteResponse(total, 0m, 0m, total, []));
+            return Json(isReplay ? HttpStatusCode.OK : HttpStatusCode.Created, response);
         }
 
         private static string Describe(JsonElement line)
