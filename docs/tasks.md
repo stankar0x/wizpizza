@@ -21,7 +21,7 @@ Running total for the build. The full task definitions are in [PLAN.md](PLAN.md#
 
 | # | Task | Branch | Status | Commits on `main` |
 |---|---|---|---|---|
-| C | Promo codes can be enabled and disabled (expired) from the seed, the API and the CLI. Showcases adding a feature through every layer without changing the order rules (ADR-0013) | `feat/promo-expiry` | Built and tested: 192 service tests pass; seed version 4 with `SUMMER20` disabled; web UI screen not yet; commit and merge pending | |
+| C | Promo codes can be enabled and disabled (expired) from the seed, the API and the CLI. Showcases adding a feature through every layer without changing the order rules (ADR-0013) | `feat/promo-expiry` | Done (192 service tests pass; web UI screen not yet) | `600d2d8` |
 
 ## Cut order if time runs short
 
