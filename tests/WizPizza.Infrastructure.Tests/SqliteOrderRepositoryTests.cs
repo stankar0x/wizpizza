@@ -94,6 +94,22 @@ public class SqliteOrderRepositoryTests
         Assert.Equal(2, found.Version);
     }
 
+    // Slice 7: the timer advances open orders only; delivered and cancelled orders are left alone.
+    [Fact]
+    public async Task Open_orders_are_listed_and_delivered_or_cancelled_ones_are_not()
+    {
+        await using var repository = await SqliteOrderRepository.OpenAsync("Data Source=:memory:");
+        await repository.AddIfNewKeyAsync(OrderWith("open", "key-open"));
+        await repository.AddIfNewKeyAsync(OrderWith("done", "key-done"));
+        await repository.TryReplaceAsync(OrderWith("done", "key-done") with { Status = OrderStatus.Delivered, Version = 2 }, 1);
+        await repository.AddIfNewKeyAsync(OrderWith("cancelled", "key-cancelled"));
+        await repository.TryReplaceAsync(OrderWith("cancelled", "key-cancelled") with { Status = OrderStatus.Cancelled, Version = 2 }, 1);
+
+        var open = await repository.FindOpenAsync();
+
+        Assert.Equal(["open"], open.Select(order => order.Id));
+    }
+
     private static PlacedOrder OrderWith(string id, string key) => new(
         Id: id,
         IdempotencyKey: key,

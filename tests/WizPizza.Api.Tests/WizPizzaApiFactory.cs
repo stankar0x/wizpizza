@@ -9,18 +9,30 @@ public sealed class WizPizzaApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _databasePath = Path.Combine(Path.GetTempPath(), $"wizpizza-test-{Guid.NewGuid():N}.db");
     private readonly string _seedPath;
+    private readonly string? _autoAdvance;
 
-    // xUnit needs a single public constructor on a class fixture, so the seed path goes through WithSeed.
-    public WizPizzaApiFactory() : this(RepositoryPaths.MenuSeed) { }
+    // xUnit needs a single public constructor on a class fixture, so the options go through static factories.
+    public WizPizzaApiFactory() : this(RepositoryPaths.MenuSeed, null) { }
 
-    private WizPizzaApiFactory(string seedPath) => _seedPath = seedPath;
+    private WizPizzaApiFactory(string seedPath, string? autoAdvance)
+    {
+        _seedPath = seedPath;
+        _autoAdvance = autoAdvance;
+    }
 
-    public static WizPizzaApiFactory WithSeed(string seedPath) => new(seedPath);
+    public static WizPizzaApiFactory WithSeed(string seedPath) => new(seedPath, null);
+
+    // Starts the service with the --auto-advance flag set to this duration (slice 7).
+    public static WizPizzaApiFactory WithAutoAdvance(string interval) => new(RepositoryPaths.MenuSeed, interval);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("WIZPIZZA_DB_PATH", _databasePath);
         builder.UseSetting("WIZPIZZA_SEED_PATH", _seedPath);
+        if (_autoAdvance is not null)
+        {
+            builder.UseSetting("auto-advance", _autoAdvance);
+        }
     }
 
     // The repository closes its database asynchronously, so cleanup must use the async path.
