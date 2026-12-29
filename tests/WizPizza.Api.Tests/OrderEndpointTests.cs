@@ -19,7 +19,7 @@ public class OrderEndpointTests : IClassFixture<WizPizzaApiFactory>
         var response = await client.SendAsync(Submit(Guid.NewGuid().ToString(), FourSmallPlain(21.30m)));
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var order = await response.Content.ReadFromJsonAsync<SubmitOrderResponse>();
+        var order = await response.Content.ReadFromJsonAsync<OrderResponse>();
         Assert.NotNull(order);
         Assert.False(string.IsNullOrWhiteSpace(order.OrderId));
         Assert.Equal("Not Started", order.Status);
@@ -31,12 +31,12 @@ public class OrderEndpointTests : IClassFixture<WizPizzaApiFactory>
     {
         var client = _factory.CreateClient();
         var key = Guid.NewGuid().ToString();
-        var first = await (await client.SendAsync(Submit(key, FourSmallPlain(21.30m)))).Content.ReadFromJsonAsync<SubmitOrderResponse>();
+        var first = await (await client.SendAsync(Submit(key, FourSmallPlain(21.30m)))).Content.ReadFromJsonAsync<OrderResponse>();
 
         var retry = await client.SendAsync(Submit(key, FourSmallPlain(21.30m)));
 
         Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
-        var second = await retry.Content.ReadFromJsonAsync<SubmitOrderResponse>();
+        var second = await retry.Content.ReadFromJsonAsync<OrderResponse>();
         Assert.Equal(first!.OrderId, second!.OrderId);
     }
 

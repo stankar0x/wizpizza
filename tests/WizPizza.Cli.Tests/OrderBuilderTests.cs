@@ -201,13 +201,30 @@ public class OrderBuilderTests
         // When set, the next order post is refused because the price has changed to this total.
         public decimal? ChangedTotalOnce { get; set; }
 
+        // When set, the next order change (PUT) is refused because the price has changed to this total.
+        public decimal? ChangedUpdateTotalOnce { get; set; }
+
+        public List<(string Id, string Body)> OrderUpdates { get; } = [];
+
+        public List<string> Cancels { get; } = [];
+
         private readonly Dictionary<string, string> _orderIdsByKey = [];
+        private readonly Dictionary<string, StoredOrder> _orders = [];
+
+        private sealed record StoredOrder(string Id, string Status, int Version, IReadOnlyList<LineItemDto> Lines, TipDto Tip, string? PromoCode, decimal Total);
+
+        private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (request.RequestUri!.AbsolutePath == "/orders")
             {
                 return await HandleOrderAsync(request, cancellationToken);
+            }
+
+            if (request.RequestUri.AbsolutePath.StartsWith("/orders/") || request.RequestUri.AbsolutePath.StartsWith("/kitchen/"))
+            {
+                return await HandleOrderItemAsync(request, cancellationToken);
             }
 
             if (FailAfterQuotes is { } limit && QuoteBodies.Count >= limit)
@@ -268,10 +285,107 @@ public class OrderBuilderTests
             }
 
             var isReplay = _orderIdsByKey.ContainsKey(key);
-            if (!isReplay) _orderIdsByKey[key] = $"ORD-{_orderIdsByKey.Count + 1}";
-            var response = new SubmitOrderResponse(_orderIdsByKey[key], "Not Started", new QuoteResponse(total, 0m, 0m, total, []));
-            return Json(isReplay ? HttpStatusCode.OK : HttpStatusCode.Created, response);
+            if (!isReplay)
+            {
+                var submitted = JsonSerializer.Deserialize<SubmitOrderRequest>(body, Web)!;
+                var id = $"ORD-{_orderIdsByKey.Count + 1}";
+                _orderIdsByKey[key] = id;
+                _orders[id] = new StoredOrder(id, "Not Started", 1, submitted.Lines ?? [], submitted.Tip ?? new TipDto("none", 0m), submitted.PromoCode, total);
+            }
+
+            return Json(isReplay ? HttpStatusCode.OK : HttpStatusCode.Created, Render(_orders[_orderIdsByKey[key]]));
         }
+
+        // GET, PUT and cancel on /orders/{id}, and the kitchen's advance on /kitchen/orders/{id}/advance.
+        private async Task<HttpResponseMessage> HandleOrderItemAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
+            var isKitchen = path[0] == "kitchen";
+            var id = isKitchen ? path[2] : path[1];
+            if (!_orders.TryGetValue(id, out var order))
+            {
+                return Json(HttpStatusCode.NotFound, new ErrorResponse([$"Order {id} was not found."]));
+            }
+
+            if (isKitchen)
+            {
+                var next = order.Status switch
+                {
+                    "Not Started" => "Started",
+                    "Started" => "Ready for Pickup",
+                    "Ready for Pickup" => "Delivered",
+                    _ => null,
+                };
+                if (next is null)
+                {
+                    return Json(HttpStatusCode.Conflict, new ConflictResponse([$"This order is {order.Status} and cannot be advanced."], null));
+                }
+
+                order = order with { Status = next, Version = order.Version + 1 };
+                _orders[id] = order;
+                return Json(HttpStatusCode.OK, Render(order));
+            }
+
+            if (request.Method == HttpMethod.Get)
+            {
+                return Json(HttpStatusCode.OK, Render(order));
+            }
+
+            if (path.Length == 3 && path[2] == "cancel")
+            {
+                Cancels.Add(id);
+                if (order.Status == "Cancelled") return Json(HttpStatusCode.OK, Render(order));
+                if (order.Status != "Not Started")
+                {
+                    return Json(HttpStatusCode.Conflict, new ConflictResponse(["Only orders that have not started can be cancelled."], null));
+                }
+
+                order = order with { Status = "Cancelled", Version = order.Version + 1 };
+                _orders[id] = order;
+                return Json(HttpStatusCode.OK, Render(order));
+            }
+
+            // PUT /orders/{id}
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            OrderUpdates.Add((id, body));
+            var update = JsonSerializer.Deserialize<UpdateOrderRequest>(body, Web)!;
+            if (order.Status != "Not Started")
+            {
+                return Json(HttpStatusCode.Conflict, new ConflictResponse(["Only orders that have not started can be changed."], null));
+            }
+
+            if (update.Version != order.Version)
+            {
+                return Json(HttpStatusCode.Conflict, new ConflictResponse(["The order changed since you loaded it. Reload it and try again."], null));
+            }
+
+            if (ChangedUpdateTotalOnce is { } changed)
+            {
+                ChangedUpdateTotalOnce = null;
+                var current = new QuoteResponse(changed, 0m, 0m, changed, []);
+                return Json(HttpStatusCode.Conflict, new ConflictResponse(["The price changed. Review the new total and send again."], current));
+            }
+
+            order = order with
+            {
+                Lines = update.Lines ?? [],
+                Tip = update.Tip ?? new TipDto("none", 0m),
+                PromoCode = update.PromoCode,
+                Total = update.ExpectedTotal,
+                Version = order.Version + 1,
+            };
+            _orders[id] = order;
+            return Json(HttpStatusCode.OK, Render(order));
+        }
+
+        private static OrderResponse Render(StoredOrder order) => new(
+            order.Id,
+            order.Status,
+            order.Version,
+            new QuoteResponse(order.Total, 0m, 0m, order.Total, []),
+            order.Lines,
+            order.Tip,
+            order.PromoCode);
 
         private static string Describe(JsonElement line)
         {

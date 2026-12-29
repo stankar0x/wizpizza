@@ -68,6 +68,32 @@ public class SqliteOrderRepositoryTests
         }
     }
 
+    [Fact]
+    public async Task An_order_is_found_by_its_id_and_missing_ids_are_not_found()
+    {
+        await using var repository = await SqliteOrderRepository.OpenAsync("Data Source=:memory:");
+        await repository.AddIfNewKeyAsync(OrderWith("ord-1", "key-1"));
+
+        Assert.Equal("ord-1", (await repository.FindAsync("ord-1"))!.Id);
+        Assert.Null(await repository.FindAsync("ord-missing"));
+    }
+
+    // Slice 6: a change is written only if the version it was based on is still the stored one (ADR-0008).
+    [Fact]
+    public async Task A_replacement_is_written_only_when_the_version_it_is_based_on_is_current()
+    {
+        await using var repository = await SqliteOrderRepository.OpenAsync("Data Source=:memory:");
+        await repository.AddIfNewKeyAsync(OrderWith("ord-1", "key-1"));
+        var started = OrderWith("ord-1", "key-1") with { Status = OrderStatus.Started, Version = 2 };
+
+        Assert.True(await repository.TryReplaceAsync(started, expectedVersion: 1));
+        Assert.False(await repository.TryReplaceAsync(started with { Version = 3 }, expectedVersion: 1));
+
+        var found = await repository.FindAsync("ord-1");
+        Assert.Equal(OrderStatus.Started, found!.Status);
+        Assert.Equal(2, found.Version);
+    }
+
     private static PlacedOrder OrderWith(string id, string key) => new(
         Id: id,
         IdempotencyKey: key,
