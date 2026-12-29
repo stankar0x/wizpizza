@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "sizes": [
+    { "code": "small",  "name": "Small",  "price": 5.00 },
+    { "code": "medium", "name": "Medium", "price": 7.00 },
+    { "code": "large",  "name": "Large",  "price": 12.00 }
+  ],
+  "toppingCategories": [
+    { "code": "basic",   "name": "Basic",   "percentOfBasePrice": 8 },
+    { "code": "premium", "name": "Premium", "percentOfBasePrice": 11 }
+  ],
+  "toppings": [
+    { "code": "pepperoni",          "name": "Pepperoni",          "category": "basic",   "allowsDouble": true },
+    { "code": "sausage",            "name": "Sausage",            "category": "basic",   "allowsDouble": true },
+    { "code": "extra-cheese",       "name": "Extra cheese",       "category": "basic",   "allowsDouble": true },
+    { "code": "onions",             "name": "Onions",             "category": "basic",   "allowsDouble": false },
+    { "code": "black-olives",       "name": "Black olives",       "category": "basic",   "allowsDouble": false },
+    { "code": "green-peppers",      "name": "Green peppers",      "category": "basic",   "allowsDouble": false },
+    { "code": "mushrooms",          "name": "Mushrooms",          "category": "basic",   "allowsDouble": true },
+    { "code": "bacon",              "name": "Bacon",              "category": "premium", "allowsDouble": true },
+    { "code": "chicken",            "name": "Chicken",            "category": "premium", "allowsDouble": true },
+    { "code": "garlic",             "name": "Garlic",             "category": "premium", "allowsDouble": false },
+    { "code": "artichoke-hearts",   "name": "Artichoke hearts",   "category": "premium", "allowsDouble": false },
+    { "code": "sun-dried-tomatoes", "name": "Sun-dried tomatoes", "category": "premium", "allowsDouble": false },
+    { "code": "pineapple",          "name": "Pineapple",          "category": "premium", "allowsDouble": false }
+  ]
+}

@@ -1,0 +1,170 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using WizPizza.Application;
+using WizPizza.Domain;
+
+namespace WizPizza.Infrastructure;
+
+// SQLite implementation of IMenuRepository. Prices are stored as text so decimal values stay exact (ADR-0003).
+public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
+{
+    private const string Schema = """
+        CREATE TABLE IF NOT EXISTS sizes (
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            price TEXT NOT NULL,
+            sort_order INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS topping_categories (
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            percent_of_base_price TEXT NOT NULL,
+            sort_order INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS toppings (
+            code TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            category_code TEXT NOT NULL REFERENCES topping_categories(code),
+            allows_double INTEGER NOT NULL,
+            sort_order INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS seed_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            version INTEGER NOT NULL);
+        """;
+
+    private readonly SqliteConnection _connection;
+
+    private SqliteMenuRepository(SqliteConnection connection) => _connection = connection;
+
+    public static async Task<SqliteMenuRepository> OpenAsync(string connectionString, CancellationToken cancellationToken = default)
+    {
+        var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = Schema;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+
+        return new SqliteMenuRepository(connection);
+    }
+
+    public async Task<Menu> GetMenuAsync(CancellationToken cancellationToken = default)
+    {
+        var sizes = new List<Size>();
+        await using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT code, name, price FROM sizes ORDER BY sort_order";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                sizes.Add(new Size(reader.GetString(0), reader.GetString(1), ParseDecimal(reader.GetString(2))));
+            }
+        }
+
+        var categories = new List<ToppingCategory>();
+        await using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT code, name, percent_of_base_price FROM topping_categories ORDER BY sort_order";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                categories.Add(new ToppingCategory(reader.GetString(0), reader.GetString(1), ParseDecimal(reader.GetString(2))));
+            }
+        }
+
+        var toppings = new List<Topping>();
+        await using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT code, name, category_code, allows_double FROM toppings ORDER BY sort_order";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                toppings.Add(new Topping(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt64(3) != 0));
+            }
+        }
+
+        return new Menu(sizes, categories, toppings);
+    }
+
+    public async Task<int?> GetSeedVersionAsync(CancellationToken cancellationToken = default)
+    {
+        await using var command = _connection.CreateCommand();
+        command.CommandText = "SELECT version FROM seed_state WHERE id = 1";
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is null or DBNull ? null : Convert.ToInt32(result, CultureInfo.InvariantCulture);
+    }
+
+    public async Task ApplySeedAsync(MenuSeed seed, CancellationToken cancellationToken = default)
+    {
+        await using var transaction = (SqliteTransaction)await _connection.BeginTransactionAsync(cancellationToken);
+
+        for (var i = 0; i < seed.Sizes.Count; i++)
+        {
+            var size = seed.Sizes[i];
+            await ExecuteAsync(
+                """
+                INSERT INTO sizes (code, name, price, sort_order) VALUES (@code, @name, @price, @order)
+                ON CONFLICT(code) DO UPDATE SET name = excluded.name, price = excluded.price, sort_order = excluded.sort_order
+                """,
+                transaction, cancellationToken,
+                ("@code", size.Code), ("@name", size.Name), ("@price", FormatDecimal(size.Price)), ("@order", i));
+        }
+
+        for (var i = 0; i < seed.ToppingCategories.Count; i++)
+        {
+            var category = seed.ToppingCategories[i];
+            await ExecuteAsync(
+                """
+                INSERT INTO topping_categories (code, name, percent_of_base_price, sort_order) VALUES (@code, @name, @percent, @order)
+                ON CONFLICT(code) DO UPDATE SET name = excluded.name, percent_of_base_price = excluded.percent_of_base_price, sort_order = excluded.sort_order
+                """,
+                transaction, cancellationToken,
+                ("@code", category.Code), ("@name", category.Name), ("@percent", FormatDecimal(category.PercentOfBasePrice)), ("@order", i));
+        }
+
+        for (var i = 0; i < seed.Toppings.Count; i++)
+        {
+            var topping = seed.Toppings[i];
+            await ExecuteAsync(
+                """
+                INSERT INTO toppings (code, name, category_code, allows_double, sort_order) VALUES (@code, @name, @category, @double, @order)
+                ON CONFLICT(code) DO UPDATE SET name = excluded.name, category_code = excluded.category_code,
+                    allows_double = excluded.allows_double, sort_order = excluded.sort_order
+                """,
+                transaction, cancellationToken,
+                ("@code", topping.Code), ("@name", topping.Name), ("@category", topping.CategoryCode),
+                ("@double", topping.AllowsDouble ? 1 : 0), ("@order", i));
+        }
+
+        await ExecuteAsync(
+            """
+            INSERT INTO seed_state (id, version) VALUES (1, @version)
+            ON CONFLICT(id) DO UPDATE SET version = excluded.version
+            """,
+            transaction, cancellationToken,
+            ("@version", seed.Version));
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _connection.DisposeAsync();
+        // Pooled connections keep the database file open; clear the pool so the file is released.
+        SqliteConnection.ClearPool(_connection);
+    }
+
+    private async Task ExecuteAsync(string sql, SqliteTransaction transaction, CancellationToken cancellationToken, params (string Name, object Value)[] parameters)
+    {
+        await using var command = _connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.AddWithValue(name, value);
+        }
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static string FormatDecimal(decimal value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static decimal ParseDecimal(string value) => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture);
+}

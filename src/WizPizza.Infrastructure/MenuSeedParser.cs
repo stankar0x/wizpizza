@@ -1,0 +1,72 @@
+using System.Text.Json;
+using WizPizza.Application;
+using WizPizza.Domain;
+
+namespace WizPizza.Infrastructure;
+
+// Reads and validates the seed file. Nothing is written unless the whole file is valid (ADR-0007).
+public static class MenuSeedParser
+{
+    private static readonly JsonSerializerOptions Options = new() { PropertyNameCaseInsensitive = true };
+
+    public static MenuSeed Parse(string json)
+    {
+        SeedFile? file;
+        try
+        {
+            file = JsonSerializer.Deserialize<SeedFile>(json, Options);
+        }
+        catch (JsonException ex)
+        {
+            throw new MenuSeedException($"Menu seed is not valid JSON: {ex.Message}");
+        }
+
+        if (file is null) throw new MenuSeedException("Menu seed is empty.");
+        if (file.Version < 1) throw new MenuSeedException($"Menu seed version must be 1 or more, found {file.Version}.");
+
+        var sizes = (file.Sizes ?? []).Select(s => new Size(s.Code, s.Name, s.Price)).ToList();
+        var categories = (file.ToppingCategories ?? []).Select(c => new ToppingCategory(c.Code, c.Name, c.PercentOfBasePrice)).ToList();
+        var toppings = (file.Toppings ?? []).Select(t => new Topping(t.Code, t.Name, t.Category, t.AllowsDouble)).ToList();
+
+        EnsureUnique("size", sizes.Select(s => s.Code));
+        EnsureUnique("topping category", categories.Select(c => c.Code));
+        EnsureUnique("topping", toppings.Select(t => t.Code));
+
+        foreach (var size in sizes)
+        {
+            if (size.Price <= 0) throw new MenuSeedException($"Size '{size.Code}' must have a price above zero.");
+        }
+
+        var categoryCodes = categories.Select(c => c.Code).ToHashSet();
+        foreach (var topping in toppings)
+        {
+            if (!categoryCodes.Contains(topping.CategoryCode))
+            {
+                throw new MenuSeedException($"Topping '{topping.Code}' has unknown category '{topping.CategoryCode}'.");
+            }
+        }
+
+        return new MenuSeed(file.Version, sizes, categories, toppings);
+    }
+
+    private static void EnsureUnique(string kind, IEnumerable<string> codes)
+    {
+        var seen = new HashSet<string>();
+        foreach (var code in codes)
+        {
+            if (!seen.Add(code)) throw new MenuSeedException($"Duplicate {kind} code '{code}'.");
+        }
+    }
+
+    private sealed record SeedFile(
+        int Version,
+        List<SizeSeed>? Sizes,
+        List<CategorySeed>? ToppingCategories,
+        List<ToppingSeed>? Toppings);
+
+    private sealed record SizeSeed(string Code, string Name, decimal Price);
+
+    private sealed record CategorySeed(string Code, string Name, decimal PercentOfBasePrice);
+
+    private sealed record ToppingSeed(string Code, string Name, string Category, bool AllowsDouble);
+}
