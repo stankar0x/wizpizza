@@ -192,6 +192,18 @@ Each step says what to do and what to expect. The amounts match the CLI steps.
 - Stop the containers with `docker compose down`. To remove the orders and the menu data as well, use `docker compose down -v`.
 - The draft order in the browser is separate. To clear it, clear the site data for `localhost:3000` (or `localhost:5173`) in the browser's settings.
 
+## Time spent
+The session started at 10:50 (PST) on 2026-12-29. The brief allows 3 hours. The times below are the commit timestamps (PST), so they show when each part was committed, not exactly when the work was done.
+
+| Part | Committed by | Time from start |
+|---|---|---|
+| Plan, ADRs, agent rules (slice 0) | 10:54 | 4 min |
+| Slices 1–9 (vertical slices, test first) | 11:51 | 1 h 01 min |
+| Promo code expiry (ADR-0013) | 12:31 | 1 h 41 min |
+| Web UI (bonus) and merge to `main` | 12:34 | 1 h 44 min |
+
+**Total: 1 h 44 min** from 10:50 to the last commit on `main` (12:34). The plan slices alone took 1 h 01 min, inside the 3-hour brief. The web UI was built in this session but committed only at 12:34, so its build time is included in that total and cannot be separated from the rest.
+
 ## Assumptions
 - **One restaurant, one service instance.** SQLite is written by one process, and the repository serialises its own access. Several service instances sharing one file would need a different store.
 - **Prices and rules come from data.** Sizes, toppings, categories, doubles, the tax rate and promo codes are in `seed/menu.json`. Changing them means a higher seed `version`; existing databases pick it up on start (ADR-0007).
