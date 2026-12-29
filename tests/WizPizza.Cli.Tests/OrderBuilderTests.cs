@@ -175,7 +175,7 @@ public class OrderBuilderTests
         Assert.Contains("Tip percentage cannot be more than 100.", output);
     }
 
-    private static async Task<string> RunAsync(FakeOrderService service, string script)
+    internal static async Task<string> RunAsync(FakeOrderService service, string script)
     {
         var http = new HttpClient(service) { BaseAddress = new Uri("http://localhost:8080") };
         var output = new StringWriter();
@@ -186,7 +186,7 @@ public class OrderBuilderTests
 
     // Stands in for the order service: records each quote request, prices every line at $1.00 for the
     // test's purposes, and refuses doubled onions the way the real service does.
-    private sealed class FakeOrderService : HttpMessageHandler
+    internal sealed class FakeOrderService : HttpMessageHandler
     {
         public List<string> QuoteBodies { get; } = [];
 
@@ -208,6 +208,15 @@ public class OrderBuilderTests
                 return Json(HttpStatusCode.BadRequest, new ErrorResponse(["Onions cannot be doubled."]));
             }
 
+            var root = JsonDocument.Parse(body).RootElement;
+            var promo = root.TryGetProperty("promoCode", out var promoElement) && promoElement.ValueKind == JsonValueKind.String
+                ? promoElement.GetString()
+                : null;
+            if (promo == "FREEPIZZA")
+            {
+                return Json(HttpStatusCode.BadRequest, new ErrorResponse(["Unknown promo code 'FREEPIZZA'."]));
+            }
+
             var tipRequest = JsonDocument.Parse(body).RootElement.GetProperty("tip");
             if (tipRequest.GetProperty("type").GetString() == "percent" && tipRequest.GetProperty("amount").GetDecimal() > 100m)
             {
@@ -217,7 +226,8 @@ public class OrderBuilderTests
             var lines = JsonDocument.Parse(body).RootElement.GetProperty("lines").EnumerateArray()
                 .Select(l => new QuotedLineDto(Describe(l), 1.00m)).ToList();
             var subtotal = lines.Sum(l => l.LineTotal);
-            var quote = new QuoteResponse(subtotal, 0m, 0m, subtotal, lines);
+            var discount = promo == "SAVE5" ? 5.00m : 0m;
+            var quote = new QuoteResponse(subtotal, 0m, 0m, subtotal - discount, lines, discount, discount > 0 ? promo : null, null);
             return Json(HttpStatusCode.OK, quote);
         }
 

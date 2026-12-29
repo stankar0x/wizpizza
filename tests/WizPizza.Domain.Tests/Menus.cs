@@ -29,5 +29,10 @@ public static class Menus
             new Topping("garlic", "Garlic", "premium", false),
             new Topping("pineapple", "Pineapple", "premium", false),
         ],
-        TaxRatePercent: 6.5m);
+        TaxRatePercent: 6.5m,
+        Promos:
+        [
+            new Promo("ILOVEPIZZA", PromoKind.PercentOff, 10m, null),
+            new Promo("SAVE5", PromoKind.AmountOffOverSubtotal, 5m, 20m),
+        ]);
 }

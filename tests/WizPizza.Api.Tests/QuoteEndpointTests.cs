@@ -143,6 +143,47 @@ public class QuoteEndpointTests : IClassFixture<WizPizzaApiFactory>
         Assert.Contains("Tip type must be dollars, percent or none.", error.Errors);
     }
 
+    [Fact]
+    public async Task ILOVEPIZZA_takes_ten_percent_off_before_tax()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 4, null)], null, "ILOVEPIZZA");
+
+        var quote = await PostForQuoteAsync(client, request);
+
+        Assert.Equal(2.00m, quote.Discount);
+        Assert.Equal(1.17m, quote.Tax);
+        Assert.Equal(19.17m, quote.Total);
+        Assert.Equal("ILOVEPIZZA", quote.PromoCode);
+    }
+
+    [Fact]
+    public async Task SAVE5_below_twenty_dollars_is_accepted_with_a_notice_and_no_discount()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 1, null)], null, "SAVE5");
+
+        var quote = await PostForQuoteAsync(client, request);
+
+        Assert.Equal(0m, quote.Discount);
+        Assert.Null(quote.PromoCode);
+        Assert.Equal("SAVE5 is not applied: the order must be over $20.00 before tax.", quote.PromoNotice);
+    }
+
+    [Fact]
+    public async Task An_unknown_promo_code_is_refused_with_a_400_and_a_message()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 1, null)], null, "FREEPIZZA");
+
+        var response = await client.PostAsJsonAsync("/quotes", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.NotNull(error);
+        Assert.Contains("Unknown promo code 'FREEPIZZA'.", error.Errors);
+    }
+
     private static async Task<QuoteResponse> PostForQuoteAsync(HttpClient client, QuoteRequest request)
     {
         var response = await client.PostAsJsonAsync("/quotes", request);
