@@ -60,7 +60,7 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 13), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
+8. **Service stopped.** Stop the service (step 16), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
 10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
 11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
@@ -69,9 +69,12 @@ _This section is written for someone who has never seen the project. Each step g
     - `tip $600` → `Tip cannot be more than $500.00.`
     - `tip $2.505` → `Tip must have at most 2 decimal places.`
     - `tip lots` → `Tip must be like $2.50, 15%, or none.`
-13. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
+13. **Promo ILOVEPIZZA.** Type `promo ILOVEPIZZA` with `add 4 small` on the order. Expect `Discount (ILOVEPIZZA): -$2.00`, `Tax: $1.17` and `Total: $19.17`. The discount comes off before tax: $18.00 taxable, 6.5% of that is $1.17.
+14. **Promo SAVE5.** Type `promo none`, then `add 1 small` to make the order $25.00 with `add 4 small`. Type `promo SAVE5`: expect `Discount (SAVE5): -$5.00`. The code is not case-sensitive, so `promo save5` works too. SAVE5 needs the subtotal to be over $20.00: with only $20.00 of pizza (for example `add 4 small`), expect `Note: SAVE5 is not applied: the order must be over $20.00 before tax.` and no discount. The code stays on the order and applies again once the order is over $20.00.
+15. **One promo per order.** With SAVE5 on the order, type `promo ILOVEPIZZA`. Expect `Only one promo code per order. Remove SAVE5 with 'promo none' first.` Type `promo none` to remove it.
+16. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
 
-_Steps for promo codes, submitting, lifecycle, failure cases and reset are added by tasks 4 to 8._
+_Steps for submitting, lifecycle, failure cases and reset are added by tasks 5 to 8._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._

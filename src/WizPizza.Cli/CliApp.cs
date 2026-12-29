@@ -10,6 +10,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 {
     private List<LineItemDto> _order = [];
     private TipDto _tip = new("none", 0m);
+    private string? _promo;
     private decimal? _lastTotal;
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
@@ -18,6 +19,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         output.WriteLine("  add <quantity> <size> [toppings]   e.g. add 2 large double:pepperoni onions");
         output.WriteLine("  remove <line-number>");
         output.WriteLine("  tip $<amount> | tip <percent>% | tip none");
+        output.WriteLine("  promo <code> | promo none");
 
         string? line;
         while ((line = await input.ReadLineAsync(cancellationToken)) is not null)
@@ -43,6 +45,9 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
                     break;
                 case "tip":
                     await TipAsync(args, cancellationToken);
+                    break;
+                case "promo":
+                    await PromoAsync(args, cancellationToken);
                     break;
                 case "show":
                     await ShowOrderAsync(cancellationToken);
@@ -70,7 +75,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 
         var toppings = args[2..].Select(ParseTopping).ToList();
         var line = new LineItemDto(args[1].ToLowerInvariant(), quantity, toppings);
-        await QuoteAndKeepAsync([.. _order, line], _tip, cancellationToken);
+        await QuoteAndKeepAsync([.. _order, line], _tip, _promo, cancellationToken);
     }
 
     private async Task RemoveAsync(string[] args, CancellationToken cancellationToken)
@@ -88,7 +93,36 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         }
 
         var remaining = _order.Where((_, index) => index != number - 1).ToList();
-        await QuoteAndKeepAsync(remaining, _tip, cancellationToken);
+        await QuoteAndKeepAsync(remaining, _tip, _promo, cancellationToken);
+    }
+
+    private async Task PromoAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 1)
+        {
+            output.WriteLine("Usage: promo <code> | promo none");
+            return;
+        }
+
+        var code = args[0].Trim().ToUpperInvariant();
+        var promo = code == "NONE" ? null : code;
+
+        if (promo is not null && _promo is not null && _promo != promo)
+        {
+            output.WriteLine($"Only one promo code per order. Remove {_promo} with 'promo none' first.");
+            return;
+        }
+
+        if (_order.Count == 0)
+        {
+            _promo = promo;
+            output.WriteLine(promo is null
+                ? "Promo removed."
+                : $"Promo {promo} set. Add pizzas to see the total.");
+            return;
+        }
+
+        await QuoteAndKeepAsync(_order, _tip, promo, cancellationToken);
     }
 
     private async Task TipAsync(string[] args, CancellationToken cancellationToken)
@@ -113,7 +147,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             return;
         }
 
-        await QuoteAndKeepAsync(_order, tip, cancellationToken);
+        await QuoteAndKeepAsync(_order, tip, _promo, cancellationToken);
     }
 
     private async Task ShowOrderAsync(CancellationToken cancellationToken)
@@ -124,16 +158,17 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             return;
         }
 
-        await QuoteAndKeepAsync(_order, _tip, cancellationToken);
+        await QuoteAndKeepAsync(_order, _tip, _promo, cancellationToken);
     }
 
-    // Prices the candidate order with the candidate tip. If the service accepts both, they become the order.
+    // Prices the candidate order with the candidate tip and promo. If the service accepts them, they become the order.
     // If it refuses them, nothing changes. If it cannot be reached, the change is kept and the last total is marked out of date.
-    private async Task QuoteAndKeepAsync(List<LineItemDto> candidate, TipDto tip, CancellationToken cancellationToken)
+    private async Task QuoteAndKeepAsync(List<LineItemDto> candidate, TipDto tip, string? promo, CancellationToken cancellationToken)
     {
         if (candidate.Count == 0)
         {
             _order = candidate;
+            _promo = promo;
             _lastTotal = 0m;
             output.WriteLine("Your order is empty.");
             return;
@@ -141,9 +176,10 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 
         try
         {
-            var quote = await api.QuoteAsync(new QuoteRequest(candidate, tip), cancellationToken);
+            var quote = await api.QuoteAsync(new QuoteRequest(candidate, tip, promo), cancellationToken);
             _order = candidate;
             _tip = tip;
+            _promo = promo;
             _lastTotal = quote.Total;
             PrintOrder(quote);
         }
@@ -159,6 +195,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         {
             _order = candidate;
             _tip = tip;
+            _promo = promo;
             output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. The total is out of date.");
             if (_lastTotal is { } last)
             {
@@ -176,6 +213,16 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         }
 
         output.WriteLine($"Subtotal: {FormatPrice(quote.Subtotal)}");
+        if (quote.Discount > 0)
+        {
+            output.WriteLine($"Discount ({quote.PromoCode}): -{FormatPrice(quote.Discount)}");
+        }
+
+        if (quote.PromoNotice is not null)
+        {
+            output.WriteLine($"Note: {quote.PromoNotice}");
+        }
+
         output.WriteLine($"Tax: {FormatPrice(quote.Tax)}");
         output.WriteLine($"Tip: {FormatPrice(quote.Tip)}");
         output.WriteLine($"Total: {FormatPrice(quote.Total)}");

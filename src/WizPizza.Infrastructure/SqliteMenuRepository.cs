@@ -31,6 +31,12 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS promo_codes (
+            code TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            value TEXT NOT NULL,
+            minimum_subtotal TEXT NULL,
+            sort_order INTEGER NOT NULL);
         """;
 
     private const string TaxRateKey = "tax_rate_percent";
@@ -95,7 +101,20 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
             taxRate = value is string text ? ParseDecimal(text) : 0m;
         }
 
-        return new Menu(sizes, categories, toppings, taxRate);
+        var promos = new List<Promo>();
+        await using (var command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT code, kind, value, minimum_subtotal FROM promo_codes ORDER BY sort_order";
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var kind = Enum.Parse<PromoKind>(reader.GetString(1));
+                var minimum = reader.IsDBNull(3) ? (decimal?)null : ParseDecimal(reader.GetString(3));
+                promos.Add(new Promo(reader.GetString(0), kind, ParseDecimal(reader.GetString(2)), minimum));
+            }
+        }
+
+        return new Menu(sizes, categories, toppings, taxRate, promos);
     }
 
     public async Task<int?> GetSeedVersionAsync(CancellationToken cancellationToken = default)
@@ -146,6 +165,21 @@ public sealed class SqliteMenuRepository : IMenuRepository, IAsyncDisposable
                 transaction, cancellationToken,
                 ("@code", topping.Code), ("@name", topping.Name), ("@category", topping.CategoryCode),
                 ("@double", topping.AllowsDouble ? 1 : 0), ("@order", i));
+        }
+
+        for (var i = 0; i < seed.Promos.Count; i++)
+        {
+            var promo = seed.Promos[i];
+            await ExecuteAsync(
+                """
+                INSERT INTO promo_codes (code, kind, value, minimum_subtotal, sort_order) VALUES (@code, @kind, @value, @minimum, @order)
+                ON CONFLICT(code) DO UPDATE SET kind = excluded.kind, value = excluded.value,
+                    minimum_subtotal = excluded.minimum_subtotal, sort_order = excluded.sort_order
+                """,
+                transaction, cancellationToken,
+                ("@code", promo.Code), ("@kind", promo.Kind.ToString()), ("@value", FormatDecimal(promo.Value)),
+                ("@minimum", promo.MinimumSubtotal is { } minimum ? FormatDecimal(minimum) : (object)DBNull.Value),
+                ("@order", i));
         }
 
         await ExecuteAsync(

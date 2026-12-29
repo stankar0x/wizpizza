@@ -8,4 +8,5 @@ public sealed record MenuSeed(
     decimal TaxRatePercent,
     IReadOnlyList<Size> Sizes,
     IReadOnlyList<ToppingCategory> ToppingCategories,
-    IReadOnlyList<Topping> Toppings);
+    IReadOnlyList<Topping> Toppings,
+    IReadOnlyList<Promo> Promos);

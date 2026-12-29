@@ -17,3 +17,10 @@ Two codes exist: ILOVEPIZZA (10% off the total before tax) and SAVE5 ($5 off whe
 ## Consequences
 - A new code with new conditions needs one new policy class only if its kind of rule is new; a new code of an existing kind is data.
 - The "one promo" rule is enforced in the policy set, so it can be relaxed later.
+
+## Amendment (task 4): how it was built
+The design changed when it was implemented, to keep it simple for the 3-hour exercise:
+- Promo kinds are a `PromoKind` enum (`percentOff`, `amountOffOverSubtotal`) with one `switch` in `OrderPricer`, not an `IPromoPolicy` class per promo. A new code of an existing kind is seed data. A new kind is a new enum case and a new branch.
+- The request carries one `promoCode`, not a list, so an order holds at most one promo by the shape of the contract. The API returns one `promoCode` and any `promoNotice`. Stacking later means changing the contract, not just the rules.
+- Promo codes are stored upper-case in `promo_codes`, and the seed file version moves to 3 to add them.
+- "Conflicts" between codes are covered by the one-promo rule and are not modelled separately.

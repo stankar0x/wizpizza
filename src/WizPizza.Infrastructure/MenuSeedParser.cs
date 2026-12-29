@@ -32,10 +32,12 @@ public static class MenuSeedParser
         var sizes = (file.Sizes ?? []).Select(s => new Size(s.Code, s.Name, s.Price)).ToList();
         var categories = (file.ToppingCategories ?? []).Select(c => new ToppingCategory(c.Code, c.Name, c.PercentOfBasePrice)).ToList();
         var toppings = (file.Toppings ?? []).Select(t => new Topping(t.Code, t.Name, t.Category, t.AllowsDouble)).ToList();
+        var promos = (file.PromoCodes ?? []).Select(ParsePromo).ToList();
 
         EnsureUnique("size", sizes.Select(s => s.Code));
         EnsureUnique("topping category", categories.Select(c => c.Code));
         EnsureUnique("topping", toppings.Select(t => t.Code));
+        EnsureUnique("promo", promos.Select(p => p.Code));
 
         foreach (var size in sizes)
         {
@@ -51,7 +53,41 @@ public static class MenuSeedParser
             }
         }
 
-        return new MenuSeed(file.Version, file.TaxRatePercent.Value, sizes, categories, toppings);
+        return new MenuSeed(file.Version, file.TaxRatePercent.Value, sizes, categories, toppings, promos);
+    }
+
+    // Promo codes are stored upper-case and compared ignoring case (ADR-0005). Each kind has its own required fields.
+    private static Promo ParsePromo(PromoSeed seed)
+    {
+        var code = seed.Code.Trim().ToUpperInvariant();
+        var kind = seed.Kind switch
+        {
+            "percentOff" => PromoKind.PercentOff,
+            "amountOffOverSubtotal" => PromoKind.AmountOffOverSubtotal,
+            _ => throw new MenuSeedException($"Promo '{code}' has unknown promo kind '{seed.Kind}'."),
+        };
+
+        if (kind == PromoKind.PercentOff)
+        {
+            if (seed.Value <= 0 || seed.Value > 100)
+            {
+                throw new MenuSeedException($"Promo '{code}' percentage must be above 0 and at most 100.");
+            }
+
+            return new Promo(code, kind, seed.Value, null);
+        }
+
+        if (seed.MinimumSubtotal is null)
+        {
+            throw new MenuSeedException($"Promo '{code}' needs a minimumSubtotal.");
+        }
+
+        if (seed.Value <= 0)
+        {
+            throw new MenuSeedException($"Promo '{code}' amount must be above zero.");
+        }
+
+        return new Promo(code, kind, seed.Value, seed.MinimumSubtotal);
     }
 
     private static void EnsureUnique(string kind, IEnumerable<string> codes)
@@ -68,11 +104,14 @@ public static class MenuSeedParser
         decimal? TaxRatePercent,
         List<SizeSeed>? Sizes,
         List<CategorySeed>? ToppingCategories,
-        List<ToppingSeed>? Toppings);
+        List<ToppingSeed>? Toppings,
+        List<PromoSeed>? PromoCodes);
 
     private sealed record SizeSeed(string Code, string Name, decimal Price);
 
     private sealed record CategorySeed(string Code, string Name, decimal PercentOfBasePrice);
 
     private sealed record ToppingSeed(string Code, string Name, string Category, bool AllowsDouble);
+
+    private sealed record PromoSeed(string Code, string Kind, decimal Value, decimal? MinimumSubtotal);
 }

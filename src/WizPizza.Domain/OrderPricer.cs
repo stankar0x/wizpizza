@@ -3,11 +3,14 @@ namespace WizPizza.Domain;
 // Prices an order from the menu and enforces the order rules. Pure: no storage, no HTTP (ADR-0002).
 public static class OrderPricer
 {
-    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines) => Quote(menu, lines, Tip.None);
+    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines) => Quote(menu, lines, Tip.None, null);
 
-    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines, Tip tip)
+    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines, Tip tip) => Quote(menu, lines, tip, null);
+
+    public static OrderQuote Quote(Menu menu, IReadOnlyList<LineItem> lines, Tip tip, string? promoCode)
     {
         var errors = new List<string>();
+        var normalizedPromo = NormalizePromo(promoCode);
 
         var totalPizzas = lines.Sum(line => line.Quantity);
         if (totalPizzas > OrderRules.MaxPizzas)
@@ -22,6 +25,12 @@ public static class OrderPricer
 
         errors.AddRange(ValidateTip(tip));
 
+        var promo = normalizedPromo is null ? null : menu.Promos.FirstOrDefault(p => p.Code == normalizedPromo);
+        if (normalizedPromo is not null && promo is null)
+        {
+            errors.Add($"Unknown promo code '{normalizedPromo}'.");
+        }
+
         if (errors.Count > 0)
         {
             throw new InvalidOrderException(errors);
@@ -30,9 +39,12 @@ public static class OrderPricer
         var quotedLines = lines.Select(line => PriceLine(menu, line)).ToList();
         var subtotal = quotedLines.Sum(line => line.LineTotal);
 
-        // ADR-0004: tax on the subtotal; a percentage tip on the bill (subtotal plus tax); the tip is not taxed.
-        var tax = Money.Round(subtotal * menu.TaxRatePercent / 100m);
-        var bill = subtotal + tax;
+        // ADR-0005: the promo comes off the subtotal before tax. ADR-0004: tax on the discounted subtotal;
+        // a percentage tip on the bill (discounted subtotal plus tax); the tip is not taxed.
+        var (discount, appliedCode, notice) = promo is null ? (0m, null, null) : ApplyPromo(promo, subtotal);
+        var taxable = subtotal - discount;
+        var tax = Money.Round(taxable * menu.TaxRatePercent / 100m);
+        var bill = taxable + tax;
         var tipAmount = tip.Kind switch
         {
             TipKind.Dollars => Money.Round(tip.Amount),
@@ -40,8 +52,26 @@ public static class OrderPricer
             _ => 0m,
         };
 
-        return new OrderQuote(quotedLines, subtotal, tax, tipAmount, bill + tipAmount);
+        return new OrderQuote(quotedLines, subtotal, discount, tax, tipAmount, bill + tipAmount, appliedCode, notice);
     }
+
+    // Codes ignore case and surrounding spaces (ADR-0005). An empty code means no promo.
+    private static string? NormalizePromo(string? promoCode) =>
+        string.IsNullOrWhiteSpace(promoCode) ? null : promoCode.Trim().ToUpperInvariant();
+
+    private static (decimal Discount, string? AppliedCode, string? Notice) ApplyPromo(Promo promo, decimal subtotal) =>
+        promo.Kind switch
+        {
+            PromoKind.PercentOff => (Money.Round(subtotal * promo.Value / 100m), promo.Code, null),
+
+            PromoKind.AmountOffOverSubtotal when subtotal > promo.MinimumSubtotal!.Value =>
+                (Math.Min(promo.Value, subtotal), promo.Code, null),
+
+            PromoKind.AmountOffOverSubtotal =>
+                (0m, null, $"{promo.Code} is not applied: the order must be over ${promo.MinimumSubtotal!.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} before tax."),
+
+            _ => throw new ArgumentOutOfRangeException(nameof(promo), promo.Kind, "Unknown promo kind."),
+        };
 
     private static IEnumerable<string> ValidateTip(Tip tip)
     {

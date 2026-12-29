@@ -27,5 +27,8 @@ public static class QuoteMapping
         quote.Tax,
         quote.TipAmount,
         quote.Total,
-        quote.Lines.Select(line => new QuotedLineDto(line.Description, line.LineTotal)).ToList());
+        quote.Lines.Select(line => new QuotedLineDto(line.Description, line.LineTotal)).ToList(),
+        quote.Discount,
+        quote.PromoCode,
+        quote.PromoNotice);
 }

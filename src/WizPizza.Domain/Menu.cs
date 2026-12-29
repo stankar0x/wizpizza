@@ -10,9 +10,21 @@ public sealed record ToppingCategory(string Code, string Name, decimal PercentOf
 public sealed record Topping(string Code, string Name, string CategoryCode, bool AllowsDouble);
 
 // The whole menu as stored. Order matches the seed file so the menu displays in a stable order.
-// TaxRatePercent is menu data too (ADR-0004, ADR-0007), so a tax change is a seed change.
+// The kinds of promo the pricing rules know how to apply. A new kind is a new case here; a new code of an existing kind is data.
+public enum PromoKind
+{
+    PercentOff,
+    AmountOffOverSubtotal,
+}
+
+// A promo code (ADR-0005). Value is a percentage for PercentOff, or dollars for AmountOffOverSubtotal.
+// MinimumSubtotal is the pre-discount subtotal the order must be over; it is set only for AmountOffOverSubtotal.
+public sealed record Promo(string Code, PromoKind Kind, decimal Value, decimal? MinimumSubtotal);
+
+// TaxRatePercent and promos are menu data too (ADR-0004, ADR-0005, ADR-0007), so a change to them is a seed change.
 public sealed record Menu(
     IReadOnlyList<Size> Sizes,
     IReadOnlyList<ToppingCategory> ToppingCategories,
     IReadOnlyList<Topping> Toppings,
-    decimal TaxRatePercent);
+    decimal TaxRatePercent,
+    IReadOnlyList<Promo> Promos);

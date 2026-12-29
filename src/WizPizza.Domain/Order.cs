@@ -23,13 +23,17 @@ public sealed record Tip(TipKind Kind, decimal Amount)
 }
 
 // The priced order. Subtotal is the sum of the shown line totals, so the receipt adds up.
-// Total is Subtotal + Tax + TipAmount, each already rounded.
+// Total is Subtotal - Discount + Tax + TipAmount, each already rounded.
+// PromoCode is the code that gave the discount, or null. PromoNotice explains a code that is on the order but gives nothing.
 public sealed record OrderQuote(
     IReadOnlyList<QuotedLine> Lines,
     decimal Subtotal,
+    decimal Discount,
     decimal Tax,
     decimal TipAmount,
-    decimal Total);
+    decimal Total,
+    string? PromoCode,
+    string? PromoNotice);
 
 // Limits that are fixed rules for the restaurant (ADR-0006, ADR-0004). Menu data cannot change them.
 public static class OrderRules
