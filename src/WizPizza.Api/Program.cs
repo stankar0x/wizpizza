@@ -1,5 +1,7 @@
 using WizPizza.Api;
 using WizPizza.Application;
+using WizPizza.Contracts;
+using WizPizza.Domain;
 using WizPizza.Infrastructure;
 
 // Configuration: WIZPIZZA_DB_PATH (SQLite file) and WIZPIZZA_SEED_PATH (menu seed JSON).
@@ -12,11 +14,25 @@ await new MenuSeedImporter(menuRepository).ImportAsync(await File.ReadAllTextAsy
 
 // A factory registration, so the container owns the repository and closes the database when the host is disposed.
 builder.Services.AddSingleton<IMenuRepository>(_ => menuRepository);
+builder.Services.AddSingleton<QuoteOrder>();
 
 var app = builder.Build();
 
 app.MapGet("/menu", async (IMenuRepository menu) =>
     MenuMapping.ToResponse(await menu.GetMenuAsync()));
+
+app.MapPost("/quotes", async Task<IResult> (QuoteRequest request, QuoteOrder quoteOrder) =>
+{
+    try
+    {
+        var quote = await quoteOrder.ExecuteAsync(QuoteMapping.ToLines(request));
+        return Results.Ok(QuoteMapping.ToResponse(quote));
+    }
+    catch (InvalidOrderException ex)
+    {
+        return Results.BadRequest(new ErrorResponse(ex.Errors));
+    }
+});
 
 app.Run();
 

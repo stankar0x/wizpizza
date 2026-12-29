@@ -42,9 +42,26 @@ _This section is written for someone who has never seen the project. Each step g
      ...
    ```
    Type `quit` to exit.
-4. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
+4. **Build an order.** In the order builder, type `add 1 small pepperoni`. Expect the order listing and a total:
+   ```
+   Order:
+     1. 1 x Small pizza: Pepperoni  $5.40
+   Total before tax and tip: $5.40
+   ```
+   Pricing check: a small pizza with one basic topping is $5.00 + 8% of $5.00 = $5.40.
+5. **Doubles and more lines.** Type `add 2 large double:pepperoni onions`. Expect `2 x Large pizza: Double Pepperoni, Onions  $29.76` and a total of $35.16 (with step 4's line). Check: one large double pepperoni plus onions is $12.00 + $1.92 + $0.96 = $14.88, times 2 = $29.76.
+6. **Remove a line.** Type `remove 1`. The small pizza goes and the total updates. Type `show` to see the order again. Type `remove 9` to see `No line 9.`
+7. **Invalid input.** Each of these is refused, and the order does not change:
+   - `add 1 large double:onions` → `Order not changed:` then `Onions cannot be doubled.`
+   - `add two large` → `Quantity must be a whole number.`
+   - `add 1` → `Usage: add <quantity> <size> [toppings]`
+   - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
+   - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
+8. **Service stopped.** Stop the service (step 10), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total. Start the service again to continue.
+9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
+10. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data stays on the `wizpizza-data` volume.
 
-_Steps 4 onward (build an order, pricing checks, invalid input, lifecycle, failure cases, reset) are added by tasks 1 to 8._
+_Steps for tax and tip, promo codes, submitting, lifecycle, failure cases and reset are added by tasks 3 to 8._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._

@@ -1,0 +1,27 @@
+namespace WizPizza.Domain;
+
+// One topping on a pizza. Double means two portions, charged at twice the topping price (ADR-0006).
+public sealed record ToppingChoice(string ToppingCode, bool Double);
+
+// One line of an order: some pizzas of one size with the same toppings.
+public sealed record LineItem(string SizeCode, int Quantity, IReadOnlyList<ToppingChoice> Toppings);
+
+// A priced line. LineTotal is the amount the customer sees, already rounded to cents (ADR-0003).
+public sealed record QuotedLine(string Description, decimal LineTotal);
+
+// The priced order. Subtotal is the sum of the shown line totals, so the receipt adds up.
+public sealed record OrderQuote(IReadOnlyList<QuotedLine> Lines, decimal Subtotal);
+
+// Limits that are fixed rules for the restaurant (ADR-0006). Menu data cannot change them.
+public static class OrderRules
+{
+    public const int MaxPizzas = 50;
+    public const int MaxToppingPortionsPerPizza = 20;
+}
+
+// Raised when an order breaks a rule. Errors lists every problem found, each with a message for the customer.
+public sealed class InvalidOrderException(IReadOnlyList<string> errors)
+    : Exception(string.Join(" ", errors))
+{
+    public IReadOnlyList<string> Errors { get; } = errors;
+}

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using WizPizza.Contracts;
 
@@ -15,4 +16,20 @@ public sealed class OrderServiceClient
     public async Task<MenuResponse> GetMenuAsync(CancellationToken cancellationToken = default) =>
         await _http.GetFromJsonAsync<MenuResponse>("/menu", cancellationToken)
         ?? throw new InvalidOperationException("The order service returned an empty menu.");
+
+    // Throws OrderRejectedException when the service refuses the order, and HttpRequestException when it cannot be reached.
+    public async Task<QuoteResponse> QuoteAsync(QuoteRequest request, CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsJsonAsync("/quotes", request, cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(cancellationToken);
+            throw new OrderRejectedException(error?.Errors ?? ["The order was rejected."]);
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<QuoteResponse>(cancellationToken)
+            ?? throw new InvalidOperationException("The order service returned an empty quote.");
+    }
 }
