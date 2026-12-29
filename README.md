@@ -27,7 +27,7 @@ dotnet test
 ```
 
 ## Run and test it manually
-_This section is written for someone who has never seen the project. Each step gives the exact command and the result to expect. Steps 1 to 26 were run in order from a fresh clone; see [Fresh clone check](#fresh-clone-check)._
+_This section is written for someone who has never seen the project. Each step gives the exact command and the result to expect. The build, test and Docker steps were checked from a fresh clone; see [Fresh clone check](#fresh-clone-check)._
 
 1. **Check prerequisites.** Run the three commands under Prerequisites. Each should print a version or a Server section.
 2. **Start the service.** Run `docker compose up --build` and leave it running. In a second terminal, run `curl http://localhost:8080/menu`. Expect JSON starting with `{"sizes":[{"code":"small","name":"Small","price":5.00},...`.
@@ -163,5 +163,13 @@ No slice was dropped from the plan. The cut order in `docs/PLAN.md` (timer, resu
 ## AI usage
 This was built with Claude Code as a pair agent. The author set the requirements, chose the option in each design question, reviewed the ADRs, and decided when each slice was committed and merged. The agent drafted the ADRs and the README, wrote the tests before the code under the rules in `AGENTS.md`, ran the test suites and the Docker checks, and reported the results. Where a test or a check failed, the cause was fixed and the check was run again. The agent made each commit only when the author asked for it.
 
+The author reviewed the code before each commit. Before each commit the full test suite (all four projects) was run. Each slice followed red, then green: the new tests were run first and failed for the expected reason, then the code was written until they passed. Each slice stopped at green. There was no separate refactoring pass, and `docs/tech-debt.md` was not created, so no deferred refactoring is recorded.
+
 ## Fresh clone check
-The write-up was checked from a clean clone of `main` on 2026-12-29, in a new folder outside the working copy. Results are recorded in the write-up commit message and in `docs/tasks.md`.
+On 2026-12-29 the `docs/write-up` branch (commit `55b3b57`) was cloned into a new folder outside the working copy, and:
+- `dotnet build` succeeded with no warnings or errors.
+- `dotnet test` passed in all four test projects (Domain, Infrastructure, Api, Cli), with no failures.
+- `docker compose up --build` started the service; `GET /menu` returned the seed menu; an order was placed and read back.
+- `docker compose down -v` removed the volume. After `up` again the menu was reseeded, and the earlier order returned `Order <id> was not found.` (step 25).
+
+The interactive CLI steps were not repeated from the clone. The CLI was run by hand from the working copy, as described in steps 16 to 23.
