@@ -19,6 +19,7 @@ builder.Services.AddSingleton<IMenuRepository>(_ => menuRepository);
 builder.Services.AddSingleton<IOrderRepository>(_ => orderRepository);
 builder.Services.AddSingleton<QuoteOrder>();
 builder.Services.AddSingleton<SubmitOrder>();
+builder.Services.AddSingleton<ManageOrder>();
 
 var app = builder.Build();
 
@@ -64,7 +65,7 @@ app.MapPost("/orders", async Task<IResult> (HttpRequest http, SubmitOrderRequest
             request.PromoCode,
             request.ExpectedTotal);
 
-        var body = OrderMapping.ToSubmitResponse(result.Order);
+        var body = OrderMapping.ToResponse(result.Order);
         return result.IsReplay
             ? Results.Ok(body)
             : Results.Created($"/orders/{result.Order.Id}", body);
@@ -84,6 +85,25 @@ app.MapPost("/orders", async Task<IResult> (HttpRequest http, SubmitOrderRequest
             QuoteMapping.ToResponse(ex.Quote)));
     }
 });
+
+// Slice 6: read, change and cancel a placed order, and move it on in the kitchen (ADR-0008, ADR-0009).
+app.MapGet("/orders/{id}", (string id, ManageOrder manage) =>
+    OrderResults.ForOrderAsync(() => manage.GetAsync(id)));
+
+app.MapPut("/orders/{id}", (string id, UpdateOrderRequest request, ManageOrder manage) =>
+    OrderResults.ForOrderAsync(() => manage.UpdateAsync(
+        id,
+        request.Version,
+        QuoteMapping.ToLines(request.Lines),
+        QuoteMapping.ToTip(request.Tip),
+        request.PromoCode,
+        request.ExpectedTotal)));
+
+app.MapPost("/orders/{id}/cancel", (string id, ManageOrder manage) =>
+    OrderResults.ForOrderAsync(() => manage.CancelAsync(id)));
+
+app.MapPost("/kitchen/orders/{id}/advance", (string id, ManageOrder manage) =>
+    OrderResults.ForOrderAsync(() => manage.AdvanceAsync(id)));
 
 app.Run();
 

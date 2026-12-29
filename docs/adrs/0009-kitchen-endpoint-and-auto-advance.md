@@ -12,6 +12,9 @@ The restaurant side must move orders through their statuses. There is no real ki
 - Enable it with: `docker compose run --service-ports api --auto-advance 30s`.
 - Advancing a cancelled order is refused.
 
+## Built (task 6)
+- `POST /kitchen/orders/{id}/advance` is built, with the forward-only rules in `OrderLifecycle` (Domain). The timer is task 7 and is not built yet.
+
 ## Consequences
 - Tests can drive the lifecycle deterministically through the endpoint.
 - The timer is a demo feature; it is not part of the business rules and can be removed without affecting them.

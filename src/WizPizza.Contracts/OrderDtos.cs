@@ -35,7 +35,24 @@ public sealed record SubmitOrderRequest(
     string? PromoCode,
     decimal ExpectedTotal);
 
-public sealed record SubmitOrderResponse(string OrderId, string Status, QuoteResponse Quote);
+// The order as it is now, returned by every order endpoint. Version is what a change must quote back (ADR-0008).
+// Lines, Tip and PromoCode are what the customer ordered, so a client can load the order to change it.
+public sealed record OrderResponse(
+    string OrderId,
+    string Status,
+    int Version,
+    QuoteResponse Quote,
+    IReadOnlyList<LineItemDto> Lines,
+    TipDto Tip,
+    string? PromoCode);
+
+// Wire format for PUT /orders/{id}. Version is the version the change is based on; ExpectedTotal is the total the customer confirmed.
+public sealed record UpdateOrderRequest(
+    int Version,
+    IReadOnlyList<LineItemDto>? Lines,
+    TipDto? Tip,
+    string? PromoCode,
+    decimal ExpectedTotal);
 
 // Body of a 409 response. Quote is present when the price changed, so the customer can review the new total.
 public sealed record ConflictResponse(IReadOnlyList<string> Errors, QuoteResponse? Quote);

@@ -85,6 +85,49 @@ public sealed class SqliteOrderRepository : IOrderRepository, IDisposable, IAsyn
         }
     }
 
+    public async Task<PlacedOrder?> FindAsync(string orderId, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT body FROM orders WHERE id = @id";
+            command.Parameters.AddWithValue("@id", orderId);
+
+            var body = (string?)await command.ExecuteScalarAsync(cancellationToken);
+            return body is null ? null : JsonSerializer.Deserialize<PlacedOrder>(body, Options);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    // One conditional write: it applies only if the stored version is still the one the change was based on (ADR-0008).
+    public async Task<bool> TryReplaceAsync(PlacedOrder order, int expectedVersion, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var command = _connection.CreateCommand();
+            command.CommandText = """
+                UPDATE orders SET status = @status, version = @version, body = @body
+                WHERE id = @id AND version = @expected
+                """;
+            command.Parameters.AddWithValue("@id", order.Id);
+            command.Parameters.AddWithValue("@status", order.Status.ToString());
+            command.Parameters.AddWithValue("@version", order.Version);
+            command.Parameters.AddWithValue("@body", JsonSerializer.Serialize(order, Options));
+            command.Parameters.AddWithValue("@expected", expectedVersion);
+
+            return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public ValueTask DisposeAsync()
     {
         Dispose();

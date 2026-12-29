@@ -9,4 +9,9 @@ public interface IOrderRepository
 
     // Stores the order only if its key is new. Returns false when another order already holds the key.
     Task<bool> AddIfNewKeyAsync(PlacedOrder order, CancellationToken cancellationToken = default);
+
+    Task<PlacedOrder?> FindAsync(string orderId, CancellationToken cancellationToken = default);
+
+    // Replaces the stored order only if it is still at expectedVersion. Returns false when it has changed since it was read.
+    Task<bool> TryReplaceAsync(PlacedOrder order, int expectedVersion, CancellationToken cancellationToken = default);
 }

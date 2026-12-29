@@ -19,13 +19,32 @@ public sealed class OrderServiceClient
 
     // Places the order. The key identifies this submission: send the same key again to retry (ADR-0008).
     // Throws OrderRejectedException (400), OrderConflictException (409), or HttpRequestException when it cannot be reached.
-    public async Task<SubmitOrderResponse> SubmitOrderAsync(SubmitOrderRequest request, string idempotencyKey, CancellationToken cancellationToken = default)
+    public async Task<OrderResponse> SubmitOrderAsync(SubmitOrderRequest request, string idempotencyKey, CancellationToken cancellationToken = default)
     {
         using var message = new HttpRequestMessage(HttpMethod.Post, "/orders") { Content = JsonContent.Create(request) };
         message.Headers.Add("Idempotency-Key", idempotencyKey);
-        using var response = await _http.SendAsync(message, cancellationToken);
+        return await ReadOrderAsync(() => _http.SendAsync(message, cancellationToken), cancellationToken);
+    }
 
-        if (response.StatusCode == HttpStatusCode.BadRequest)
+    // Slice 6. Each call returns the order as it is now. Refusals throw as they do for submit.
+    public Task<OrderResponse> GetOrderAsync(string orderId, CancellationToken cancellationToken = default) =>
+        ReadOrderAsync(() => _http.GetAsync($"/orders/{orderId}", cancellationToken), cancellationToken);
+
+    // The version and expected total are what the customer last saw. A changed price comes back as OrderConflictException with the new quote.
+    public Task<OrderResponse> UpdateOrderAsync(string orderId, UpdateOrderRequest request, CancellationToken cancellationToken = default) =>
+        ReadOrderAsync(() => _http.PutAsJsonAsync($"/orders/{orderId}", request, cancellationToken), cancellationToken);
+
+    public Task<OrderResponse> CancelOrderAsync(string orderId, CancellationToken cancellationToken = default) =>
+        ReadOrderAsync(() => _http.PostAsync($"/orders/{orderId}/cancel", null, cancellationToken), cancellationToken);
+
+    public Task<OrderResponse> AdvanceOrderAsync(string orderId, CancellationToken cancellationToken = default) =>
+        ReadOrderAsync(() => _http.PostAsync($"/kitchen/orders/{orderId}/advance", null, cancellationToken), cancellationToken);
+
+    private static async Task<OrderResponse> ReadOrderAsync(Func<Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    {
+        using var response = await send();
+
+        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
         {
             var error = await response.Content.ReadFromJsonAsync<ErrorResponse>(cancellationToken);
             throw new OrderRejectedException(error?.Errors ?? ["The order was rejected."]);
@@ -38,7 +57,7 @@ public sealed class OrderServiceClient
         }
 
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<SubmitOrderResponse>(cancellationToken)
+        return await response.Content.ReadFromJsonAsync<OrderResponse>(cancellationToken)
             ?? throw new InvalidOperationException("The order service returned an empty order.");
     }
 

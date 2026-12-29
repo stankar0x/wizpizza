@@ -60,7 +60,7 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 17), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
+8. **Service stopped.** Stop the service (step 22), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
 10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
 11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
@@ -76,9 +76,16 @@ _This section is written for someone who has never seen the project. Each step g
     - **Price change.** The CLI always quotes first, so a stale total is hard to produce by hand. Use curl with a total that does not match the menu: `curl -i -X POST http://localhost:8080/orders -H "Content-Type: application/json" -H "Idempotency-Key: check-price-1" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}],\"expectedTotal\":4.00}"` returns HTTP 409 with `"The price changed. Review the new total and send again."` and the current quote (total 5.75). Nothing is stored.
     - **Retry without duplicates.** Send the curl request above with a correct `"expectedTotal":5.75` and `Idempotency-Key: check-retry-1`, twice. The first returns HTTP 201 with an order ID; the second returns HTTP 200 with the same ID. Then send the same key with a different body (for example `"size":"large"`, `"expectedTotal":13.00`) and expect HTTP 409 with `"Idempotency-Key was already used for a different order."`.
     - **Restart keeps orders.** Run `docker compose restart api`, wait five seconds, and repeat the retry above. The ID is unchanged, so the order survived the restart.
-17. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
+17. **Look up an order.** Type `status <id>` with the id from step 16. Expect `Order <id> is Not Started.` and the order listing. The same over HTTP: `curl http://localhost:8080/orders/<id>` returns the order with its `version` (1).
+18. **Edit a placed order.** Type `edit <id>`. Expect `Editing order <id>.` and the order from step 16 (one small pepperoni, `Total: $5.75`). Type `add 1 large`: expect `Total: $18.53`, because the subtotal is $17.40 and tax is $1.13. Type `save`. Expect `Order <id> saved.` and `status <id>` now shows `version` 2.
+    - **Stale version.** `curl -i -X PUT http://localhost:8080/orders/<id> -H "Content-Type: application/json" -d "{\"version\":1,\"lines\":[{\"size\":\"large\",\"quantity\":1,\"toppings\":[]}],\"tip\":null,\"promoCode\":null,\"expectedTotal\":12.78}"` returns HTTP 409 with `"The order changed since you loaded it. Reload it and try again."`. Nothing changed.
+    - **Price moved.** The same request with `"version":2` and `"expectedTotal":1.00` returns HTTP 409 with `"The price changed. Review the new total and send again."` and the current quote (total $12.78).
+19. **A started order is locked.** Type `kitchen advance <id>`. Expect `Order <id> is now Started.` Then `edit <id>` expects `Order <id> is Started and cannot be changed.` and `cancel <id>` expects `  Only orders that have not started can be cancelled.`
+20. **Cancel.** Send a new order (as in step 16), type `cancel <id>`: expect `Order <id> is cancelled.`. Cancelling again is accepted with the same message. Then `kitchen advance <id>` expects `  This order is Cancelled and cannot be advanced.`
+21. **Walk the kitchen.** Send a new order, then `kitchen advance <id>` four times. Expect `Started`, `Ready for Pickup`, `Delivered`, and then `  This order is Delivered and cannot be advanced.`
+22. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
 
-_Steps for lifecycle (query, edit, cancel, kitchen), failure cases and reset are added by tasks 6 to 8._
+_Steps for the auto-advance timer, resuming after a restart and reset are added by tasks 7 to 8._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._

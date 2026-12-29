@@ -13,8 +13,14 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
     private string? _promo;
     private decimal? _lastTotal;
 
-    // The order number once the service has placed the order. A placed order cannot be changed yet (slice 6).
+    // The order number once the service has placed the order. A placed order is changed only through edit and save (slice 6).
     private string? _orderId;
+
+    // The version of the placed order that the next save is based on (ADR-0008).
+    private int _version;
+
+    // True while a placed order is loaded with edit. Changes stay here until save sends them.
+    private bool _editing;
 
     // The key for the send in progress. Kept across a timeout so the retry cannot place a second order (ADR-0008).
     private string? _pendingKey;
@@ -27,6 +33,8 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         output.WriteLine("  tip $<amount> | tip <percent>% | tip none");
         output.WriteLine("  promo <code> | promo none");
         output.WriteLine("  send");
+        output.WriteLine("  status <order-id> | edit <order-id> | save | cancel <order-id>");
+        output.WriteLine("  kitchen advance <order-id>");
 
         string? line;
         while ((line = await input.ReadLineAsync(cancellationToken)) is not null)
@@ -61,6 +69,21 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
                     break;
                 case "show":
                     await ShowOrderAsync(cancellationToken);
+                    break;
+                case "status":
+                    await StatusAsync(args, cancellationToken);
+                    break;
+                case "edit":
+                    await EditAsync(args, cancellationToken);
+                    break;
+                case "save":
+                    await SaveAsync(cancellationToken);
+                    break;
+                case "cancel":
+                    await CancelAsync(args, cancellationToken);
+                    break;
+                case "kitchen":
+                    await KitchenAsync(args, cancellationToken);
                     break;
                 default:
                     output.WriteLine($"Unknown command: {command}");
@@ -181,10 +204,180 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
 
     private bool RefuseIfSent()
     {
-        if (_orderId is null) return false;
-        output.WriteLine($"This order has already been sent as {_orderId}. Changing a sent order comes in a later step.");
+        if (_orderId is null || _editing) return false;
+        output.WriteLine($"This order has already been sent as {_orderId}. Use 'edit {_orderId}' to change it.");
         return true;
     }
+
+    private async Task StatusAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 1)
+        {
+            output.WriteLine("Usage: status <order-id>");
+            return;
+        }
+
+        try
+        {
+            var order = await api.GetOrderAsync(args[0], cancellationToken);
+            output.WriteLine($"Order {order.OrderId} is {order.Status}.");
+            PrintOrder(order.Quote);
+        }
+        catch (OrderRejectedException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (HttpRequestException)
+        {
+            PrintUnreachable();
+        }
+    }
+
+    // Loads a placed order that has not started, so add, remove, tip and promo can change it. Nothing is saved until save.
+    private async Task EditAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 1)
+        {
+            output.WriteLine("Usage: edit <order-id>");
+            return;
+        }
+
+        try
+        {
+            var order = await api.GetOrderAsync(args[0], cancellationToken);
+            if (order.Status != "Not Started")
+            {
+                output.WriteLine($"Order {order.OrderId} is {order.Status} and cannot be changed.");
+                return;
+            }
+
+            _order = order.Lines.ToList();
+            _tip = order.Tip;
+            _promo = order.PromoCode;
+            _orderId = order.OrderId;
+            _version = order.Version;
+            _lastTotal = order.Quote.Total;
+            _pendingKey = null;
+            _editing = true;
+            output.WriteLine($"Editing order {order.OrderId}. Changes are kept here until you type save.");
+            PrintOrder(order.Quote);
+        }
+        catch (OrderRejectedException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (HttpRequestException)
+        {
+            PrintUnreachable();
+        }
+    }
+
+    // Sends the changes to the loaded order, based on the version and total the customer last saw.
+    private async Task SaveAsync(CancellationToken cancellationToken)
+    {
+        if (!_editing || _orderId is null)
+        {
+            output.WriteLine("Nothing to save. Use edit <id> to change a placed order.");
+            return;
+        }
+
+        try
+        {
+            var order = await api.UpdateOrderAsync(
+                _orderId,
+                new UpdateOrderRequest(_version, _order, _tip, _promo, _lastTotal ?? 0m),
+                cancellationToken);
+            _version = order.Version;
+            _lastTotal = order.Quote.Total;
+            output.WriteLine($"Order {order.OrderId} saved.");
+            PrintOrder(order.Quote);
+        }
+        catch (OrderConflictException ex) when (ex.Quote is { } quote)
+        {
+            // The price moved. Saving again confirms the new total.
+            _lastTotal = quote.Total;
+            output.WriteLine("The price changed. Review the new total, then save again to confirm it.");
+            PrintOrder(quote);
+        }
+        catch (OrderConflictException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (OrderRejectedException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (HttpRequestException)
+        {
+            PrintUnreachable();
+        }
+    }
+
+    private async Task CancelAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 1)
+        {
+            output.WriteLine("Usage: cancel <order-id>");
+            return;
+        }
+
+        try
+        {
+            var order = await api.CancelOrderAsync(args[0], cancellationToken);
+            if (order.OrderId == _orderId) _editing = false;
+            output.WriteLine($"Order {order.OrderId} is cancelled.");
+        }
+        catch (OrderConflictException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (OrderRejectedException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (HttpRequestException)
+        {
+            PrintUnreachable();
+        }
+    }
+
+    private async Task KitchenAsync(string[] args, CancellationToken cancellationToken)
+    {
+        if (args.Length != 2 || args[0].ToLowerInvariant() != "advance")
+        {
+            output.WriteLine("Usage: kitchen advance <order-id>");
+            return;
+        }
+
+        try
+        {
+            var order = await api.AdvanceOrderAsync(args[1], cancellationToken);
+            output.WriteLine($"Order {order.OrderId} is now {order.Status}.");
+        }
+        catch (OrderConflictException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (OrderRejectedException ex)
+        {
+            PrintRefusal(ex.Errors);
+        }
+        catch (HttpRequestException)
+        {
+            PrintUnreachable();
+        }
+    }
+
+    private void PrintRefusal(IReadOnlyList<string> errors)
+    {
+        foreach (var error in errors)
+        {
+            output.WriteLine($"  {error}");
+        }
+    }
+
+    private void PrintUnreachable() =>
+        output.WriteLine($"Cannot reach the order service at {api.BaseAddress}.");
 
     private async Task SendAsync(CancellationToken cancellationToken)
     {

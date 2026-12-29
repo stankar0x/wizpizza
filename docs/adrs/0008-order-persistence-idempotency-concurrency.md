@@ -28,4 +28,10 @@ Customers on unreliable connections retry after timeouts. A retry must not creat
 - `POST /orders` order of checks: missing key → 400; key already stored → same fingerprint returns 200 with the original order, different fingerprint returns 409; otherwise the order is priced, and an expected total that does not match returns 409 with the new quote. A new order returns 201.
 - `AddIfNewKeyAsync` uses `INSERT ... ON CONFLICT(idempotency_key) DO NOTHING`. If the insert affects no row, a concurrent request with the same key won, and the replay path reads the stored order.
 - The repository serialises access through a gate, so the replay read and the insert do not interleave.
-- Update and cancel (`version` checks, the conditional `UPDATE`) are not built yet; they are task 6.
+
+## Built (task 6)
+- `PUT /orders/{id}` carries the `version` the customer last saw and the total they confirmed. A stale version is refused with 409; a moved price with 409 and the new quote. The whole order is re-priced.
+- Cancel and kitchen advance take no version. They read the order, decide the change, and write it with one conditional `UPDATE ... WHERE id = @id AND version = @expected`. Every status change also moves `version`, so the version check also covers the status. A lost race reads the order again and decides again: a cancel that loses to a kitchen start is refused with 409 and the state the order is now in.
+- Repeating a cancel of a cancelled order succeeds and writes nothing.
+- Changing an order keeps its idempotency key and fingerprint, so a retry of the original submit returns the order as it is now, not as first submitted.
+- Only `NotStarted` can be changed or cancelled; `Cancelled` is reached only from `NotStarted`.
