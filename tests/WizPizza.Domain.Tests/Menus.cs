@@ -28,5 +28,6 @@ public static class Menus
             new Topping("chicken", "Chicken", "premium", true),
             new Topping("garlic", "Garlic", "premium", false),
             new Topping("pineapple", "Pineapple", "premium", false),
-        ]);
+        ],
+        TaxRatePercent: 6.5m);
 }

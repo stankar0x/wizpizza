@@ -90,6 +90,59 @@ public class QuoteEndpointTests : IClassFixture<WizPizzaApiFactory>
         Assert.Contains("Onions cannot be doubled.", error.Errors);
     }
 
+    [Fact]
+    public async Task Four_small_pizzas_with_a_fifteen_percent_tip_add_tax_and_tip()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 4, null)], new TipDto("percent", 15m));
+
+        var quote = await PostForQuoteAsync(client, request);
+
+        Assert.Equal(20.00m, quote.Subtotal);
+        Assert.Equal(1.30m, quote.Tax);
+        Assert.Equal(3.20m, quote.Tip);
+        Assert.Equal(24.50m, quote.Total);
+    }
+
+    [Fact]
+    public async Task A_dollar_tip_is_added_as_entered()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 4, null)], new TipDto("dollars", 2.50m));
+
+        var quote = await PostForQuoteAsync(client, request);
+
+        Assert.Equal(23.80m, quote.Total);
+    }
+
+    [Fact]
+    public async Task A_tip_percentage_above_one_hundred_is_refused_with_a_400_and_a_message()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 1, null)], new TipDto("percent", 150m));
+
+        var response = await client.PostAsJsonAsync("/quotes", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.NotNull(error);
+        Assert.Contains("Tip percentage cannot be more than 100.", error.Errors);
+    }
+
+    [Fact]
+    public async Task An_unknown_tip_type_is_refused_with_a_400_and_a_message()
+    {
+        var client = _factory.CreateClient();
+        var request = new QuoteRequest([new LineItemDto("small", 1, null)], new TipDto("generous", 5m));
+
+        var response = await client.PostAsJsonAsync("/quotes", request);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = await response.Content.ReadFromJsonAsync<ErrorResponse>();
+        Assert.NotNull(error);
+        Assert.Contains("Tip type must be dollars, percent or none.", error.Errors);
+    }
+
     private static async Task<QuoteResponse> PostForQuoteAsync(HttpClient client, QuoteRequest request)
     {
         var response = await client.PostAsJsonAsync("/quotes", request);

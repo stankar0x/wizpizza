@@ -22,7 +22,7 @@ public class OrderBuilderTests
         Assert.Contains("\"topping\":\"pepperoni\",\"double\":true", request);
         Assert.Contains("\"topping\":\"onions\",\"double\":false", request);
         Assert.Contains("1 x Large pizza", output);
-        Assert.Contains("Total before tax and tip: $1.00", output);
+        Assert.Contains("Total: $1.00", output);
     }
 
     [Fact]
@@ -101,9 +101,78 @@ public class OrderBuilderTests
 
         var output = await RunAsync(service, "add 1 small pepperoni\nshow\nquit\n");
 
-        Assert.Contains("Total before tax and tip: $1.00", output);
+        Assert.Contains("Total: $1.00", output);
         Assert.Contains("Cannot reach the order service", output);
         Assert.Contains("out of date", output);
+    }
+
+    [Fact]
+    public async Task Tip_percent_is_sent_with_the_order()
+    {
+        var service = new FakeOrderService();
+
+        await RunAsync(service, "add 1 small\ntip 15%\nquit\n");
+
+        var tip = JsonDocument.Parse(service.QuoteBodies.Last()).RootElement.GetProperty("tip");
+        Assert.Equal("percent", tip.GetProperty("type").GetString());
+        Assert.Equal(15m, tip.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Tip_dollars_is_sent_with_the_order()
+    {
+        var service = new FakeOrderService();
+
+        await RunAsync(service, "add 1 small\ntip $2.50\nquit\n");
+
+        var tip = JsonDocument.Parse(service.QuoteBodies.Last()).RootElement.GetProperty("tip");
+        Assert.Equal("dollars", tip.GetProperty("type").GetString());
+        Assert.Equal(2.50m, tip.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Tip_none_removes_the_tip()
+    {
+        var service = new FakeOrderService();
+
+        await RunAsync(service, "add 1 small\ntip $2.50\ntip none\nquit\n");
+
+        var tip = JsonDocument.Parse(service.QuoteBodies.Last()).RootElement.GetProperty("tip");
+        Assert.Equal("none", tip.GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task A_tip_that_is_not_dollars_percent_or_none_is_reported_and_nothing_is_sent()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 small\ntip lots\nquit\n");
+
+        Assert.Single(service.QuoteBodies);
+        Assert.Contains("Tip must be like $2.50, 15%, or none.", output);
+    }
+
+    [Fact]
+    public async Task A_tip_set_on_an_empty_order_waits_for_pizzas()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "tip 15%\nquit\n");
+
+        Assert.Empty(service.QuoteBodies);
+        Assert.Contains("Add pizzas to see the total.", output);
+    }
+
+    [Fact]
+    public async Task A_service_refused_tip_keeps_the_previous_tip()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 small\ntip $2.50\ntip 150%\nshow\nquit\n");
+
+        var tip = JsonDocument.Parse(service.QuoteBodies.Last()).RootElement.GetProperty("tip");
+        Assert.Equal("dollars", tip.GetProperty("type").GetString());
+        Assert.Contains("Tip percentage cannot be more than 100.", output);
     }
 
     private static async Task<string> RunAsync(FakeOrderService service, string script)
@@ -139,9 +208,16 @@ public class OrderBuilderTests
                 return Json(HttpStatusCode.BadRequest, new ErrorResponse(["Onions cannot be doubled."]));
             }
 
+            var tipRequest = JsonDocument.Parse(body).RootElement.GetProperty("tip");
+            if (tipRequest.GetProperty("type").GetString() == "percent" && tipRequest.GetProperty("amount").GetDecimal() > 100m)
+            {
+                return Json(HttpStatusCode.BadRequest, new ErrorResponse(["Tip percentage cannot be more than 100."]));
+            }
+
             var lines = JsonDocument.Parse(body).RootElement.GetProperty("lines").EnumerateArray()
                 .Select(l => new QuotedLineDto(Describe(l), 1.00m)).ToList();
-            var quote = new QuoteResponse(lines.Sum(l => l.LineTotal), lines);
+            var subtotal = lines.Sum(l => l.LineTotal);
+            var quote = new QuoteResponse(subtotal, 0m, 0m, subtotal, lines);
             return Json(HttpStatusCode.OK, quote);
         }
 

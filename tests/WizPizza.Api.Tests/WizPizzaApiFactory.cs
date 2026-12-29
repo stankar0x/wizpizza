@@ -42,6 +42,7 @@ public static class SeedFiles
     public const string WithAnchovies = """
     {
       "version": 2,
+      "taxRatePercent": 6.5,
       "sizes": [
         { "code": "small",  "name": "Small",  "price": 5.00 },
         { "code": "medium", "name": "Medium", "price": 7.00 },

@@ -9,6 +9,7 @@ public class MenuSeedImporterTests
     private const string SeedV1 = """
     {
       "version": 1,
+      "taxRatePercent": 6.5,
       "sizes": [
         { "code": "small",  "name": "Small",  "price": 5.00 },
         { "code": "medium", "name": "Medium", "price": 7.00 },
