@@ -35,3 +35,8 @@ Customers on unreliable connections retry after timeouts. A retry must not creat
 - Repeating a cancel of a cancelled order succeeds and writes nothing.
 - Changing an order keeps its idempotency key and fingerprint, so a retry of the original submit returns the order as it is now, not as first submitted.
 - Only `NotStarted` can be changed or cancelled; `Cancelled` is reached only from `NotStarted`.
+
+## Built (task 8)
+- The CLI keeps its draft order in a local JSON file (`~/.wizpizza/order-state.json`, or `WIZPIZZA_STATE_PATH`), saved after each change and before each send. The pending key is in the file, so a restart can resend with the same key. Retry safety depends on the key surviving restarts.
+- A sent order clears the file. A placed order is not a draft and is never saved as one.
+- On start, a draft is restored and re-quoted. An unconfirmed send is offered again; the customer confirms the total shown at that moment.

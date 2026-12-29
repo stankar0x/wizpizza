@@ -6,8 +6,10 @@ namespace WizPizza.Cli;
 
 // The interactive order builder. Reads commands from input and writes to output, so a test can script a session.
 // The order and tip are held here as the customer builds them; every change is priced by the service before it is kept.
-public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter output)
+public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter output, IOrderStateStore? store = null)
 {
+    private readonly IOrderStateStore _store = store ?? new NullOrderStateStore();
+
     private List<LineItemDto> _order = [];
     private TipDto _tip = new("none", 0m);
     private string? _promo;
@@ -35,6 +37,8 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         output.WriteLine("  send");
         output.WriteLine("  status <order-id> | edit <order-id> | save | cancel <order-id>");
         output.WriteLine("  kitchen advance <order-id>");
+
+        await ResumeAsync(cancellationToken);
 
         string? line;
         while ((line = await input.ReadLineAsync(cancellationToken)) is not null)
@@ -260,6 +264,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             _pendingKey = null;
             _editing = true;
             output.WriteLine($"Editing order {order.OrderId}. Changes are kept here until you type save.");
+            SaveState(); // a placed order is not a draft, so the saved draft is cleared
             PrintOrder(order.Quote);
         }
         catch (OrderRejectedException ex)
@@ -400,6 +405,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         }
 
         _pendingKey ??= Guid.NewGuid().ToString("N");
+        SaveState(); // the key is kept before the request goes out, so a restart can resend it (slice 8)
         try
         {
             var placed = await api.SubmitOrderAsync(new SubmitOrderRequest(_order, _tip, _promo, expectedTotal), _pendingKey, cancellationToken);
@@ -428,6 +434,71 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
         {
             output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. Send again to retry; the order will not be duplicated.");
         }
+
+        SaveState();
+    }
+
+    // Slice 8: picks up the order saved by an earlier session. An unconfirmed send is offered again with its saved key (ADR-0008).
+    private async Task ResumeAsync(CancellationToken cancellationToken)
+    {
+        var saved = _store.Load();
+        if (saved is null || saved.Lines.Count == 0) return;
+
+        _order = saved.Lines.ToList();
+        _tip = saved.Tip;
+        _promo = saved.Promo;
+        _lastTotal = saved.LastTotal;
+        _pendingKey = saved.PendingKey;
+
+        try
+        {
+            var quote = await api.QuoteAsync(new QuoteRequest(_order, _tip, _promo), cancellationToken);
+            output.WriteLine("Loaded your order from an earlier session.");
+            PrintOrder(quote);
+
+            if (_pendingKey is null)
+            {
+                _lastTotal = quote.Total;
+                SaveState();
+                return;
+            }
+
+            if (quote.Total != _lastTotal)
+            {
+                output.WriteLine("The price has changed since you started this order.");
+            }
+
+            // The customer confirms the total as it is shown now, not the one saved earlier.
+            _lastTotal = quote.Total;
+            SaveState();
+            output.WriteLine("This order was not confirmed as sent. Send it now? (yes/no)");
+            var answer = await input.ReadLineAsync(cancellationToken);
+            var confirmed = answer?.Trim().ToLowerInvariant() is "yes" or "y";
+            if (confirmed)
+            {
+                await SendAsync(cancellationToken);
+            }
+            else
+            {
+                output.WriteLine("Not sent. Type send to place it later.");
+            }
+        }
+        catch (HttpRequestException)
+        {
+            output.WriteLine($"Loaded your order from an earlier session. Cannot reach the order service at {api.BaseAddress}; the total is out of date.");
+        }
+    }
+
+    // Keeps the builder's order on disk after each change. A placed order is not a draft, so nothing is kept for it.
+    private void SaveState()
+    {
+        if (_orderId is not null || (_order.Count == 0 && _pendingKey is null))
+        {
+            _store.Clear();
+            return;
+        }
+
+        _store.Save(new OrderState(_order, _tip, _promo, _lastTotal, _pendingKey));
     }
 
     private void PrintErrors(IReadOnlyList<string> errors)
@@ -448,6 +519,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             _order = candidate;
             _promo = promo;
             _lastTotal = 0m;
+            SaveState();
             output.WriteLine("Your order is empty.");
             return;
         }
@@ -460,6 +532,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             _promo = promo;
             _lastTotal = quote.Total;
             _pendingKey = null; // the order changed, so an earlier send key no longer describes it
+            SaveState();
             PrintOrder(quote);
         }
         catch (OrderRejectedException ex)
@@ -475,6 +548,7 @@ public sealed class CliApp(OrderServiceClient api, TextReader input, TextWriter 
             _order = candidate;
             _tip = tip;
             _promo = promo;
+            SaveState();
             output.WriteLine($"Cannot reach the order service at {api.BaseAddress}. The total is out of date.");
             if (_lastTotal is { } last)
             {

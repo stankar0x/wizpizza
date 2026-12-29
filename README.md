@@ -60,7 +60,7 @@ _This section is written for someone who has never seen the project. Each step g
    - `add 1` → `Usage: add <quantity> <size> [toppings]`
    - `add 1 small pepperoni pepperoni` → `Pepperoni is listed twice; ask for it as Double instead.`
    - `add 51 small` → `An order can have at most 50 pizzas; this order has 51.`
-8. **Service stopped.** Stop the service (step 23), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
+8. **Service stopped.** Stop the service (step 24), then type `show`. Expect `Cannot reach the order service at http://localhost:8080/. The total is out of date.` and the last known total (`Last known total: ...`). Start the service again to continue.
 9. **Quote directly.** `curl -X POST http://localhost:8080/quotes -H "Content-Type: application/json" -d "{\"lines\":[{\"size\":\"small\",\"quantity\":1,\"toppings\":[{\"topping\":\"pepperoni\",\"double\":false}]}]}"` returns `{"subtotal":5.40,...}`. A doubled onion returns HTTP 400 with `{"errors":["Onions cannot be doubled."]}`.
 10. **Tax.** Tax is 6.5% of the subtotal. With `add 4 small` the order shows `Subtotal: $20.00`, `Tax: $1.30`, `Tip: $0.00`, `Total: $21.30`.
 11. **Tip.** Type `tip 15%`: the tip is 15% of the bill (subtotal plus tax) and is not taxed. Expect `Tip: $3.20` and `Total: $24.50`, because 15% of $21.30 is $3.195, which rounds half-up to $3.20. Type `tip $2.50` for a dollar tip: expect `Total: $23.80`. Type `tip none` to remove it.
@@ -85,9 +85,12 @@ _This section is written for someone who has never seen the project. Each step g
 21. **Walk the kitchen.** Send a new order, then `kitchen advance <id>` four times. Expect `Started`, `Ready for Pickup`, `Delivered`, and then `  This order is Delivered and cannot be advanced.`
 22. **Auto-advance timer.** The timer is off by default. Stop the service if it is running (`docker compose down`), then start it with a two-second tick: `docker compose run -d --service-ports api --auto-advance 2s`. Wait five seconds. Send an order (as in step 16) and type `status <id>` now and again after about 2, 4 and 6 seconds. Expect `Started`, then `Ready for Pickup`, then `Delivered`, one step per tick. Then `status <id>` stays `Delivered`. The duration takes `ms`, `s` or `m`, for example `500ms`, `30s` or `2m`.
     - Stop the timer's service with `docker compose down`. An order that was cancelled stays `Cancelled` under the timer.
-23. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
+23. **Resume after a restart.** The builder keeps its order in `~/.wizpizza/order-state.json` after each change (set `WIZPIZZA_STATE_PATH` to use another file).
+    - **Draft.** With the service running, type `add 1 small pepperoni`, then `quit`. Start the builder again with `dotnet run --project src/WizPizza.Cli`. Expect `Loaded your order from an earlier session.` and the order listing, with `Total: $5.75`, and no question.
+    - **Unconfirmed send.** Type `send` now, then `quit` after the service is down: stop it with `docker compose stop api`, start the builder, `add 1 small pepperoni`, `send`, `quit` (expect `Cannot reach the order service ... Send again to retry`). Start the service again with `docker compose start api`, then start the builder. Expect `This order was not confirmed as sent. Send it now? (yes/no)`. Type `yes`: expect `Order sent. Your order number is <id>.` The file is removed once the order is placed. Typing `no` instead keeps the order, and `send` later uses the same key, so it cannot be placed twice.
+24. **Stop the service.** In the first terminal press `Ctrl+C`, then run `docker compose down`. The menu data and orders stay on the `wizpizza-data` volume.
 
-_Steps for resuming after a restart and reset are added by task 8._
+_Steps for resetting the data are added by task 9._
 
 ## Assumptions
 _Filled in as decisions are made. See the ADRs for detail._
