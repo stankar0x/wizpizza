@@ -11,6 +11,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/WizPizza.Api.Tests/WizPizza.Api.Tests.csproj" />
     <Project Path="tests/WizPizza.Cli.Tests/WizPizza.Cli.Tests.csproj" />
+    <Project Path="tests/WizPizza.Domain.Tests/WizPizza.Domain.Tests.csproj" />
     <Project Path="tests/WizPizza.Infrastructure.Tests/WizPizza.Infrastructure.Tests.csproj" />
   </Folder>
 </Solution>

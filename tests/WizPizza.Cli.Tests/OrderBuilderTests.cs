@@ -1,0 +1,160 @@
+using System.Net;
+using System.Text.Json;
+using WizPizza.ApiClient;
+using WizPizza.Cli;
+using WizPizza.Contracts;
+
+namespace WizPizza.Cli.Tests;
+
+// Slice 2 CLI actions: add, remove and show. The service is faked so the CLI's behaviour is tested on its own.
+public class OrderBuilderTests
+{
+    [Fact]
+    public async Task Add_sends_the_line_as_typed_and_prints_the_order_and_total()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 large double:pepperoni onions\nquit\n");
+
+        var request = Assert.Single(service.QuoteBodies);
+        Assert.Contains("\"size\":\"large\"", request);
+        Assert.Contains("\"quantity\":1", request);
+        Assert.Contains("\"topping\":\"pepperoni\",\"double\":true", request);
+        Assert.Contains("\"topping\":\"onions\",\"double\":false", request);
+        Assert.Contains("1 x Large pizza", output);
+        Assert.Contains("Total before tax and tip: $1.00", output);
+    }
+
+    [Fact]
+    public async Task Add_with_a_quantity_that_is_not_a_number_is_reported_and_nothing_is_sent()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add two large\nquit\n");
+
+        Assert.Empty(service.QuoteBodies);
+        Assert.Contains("Quantity must be a whole number", output);
+    }
+
+    [Fact]
+    public async Task Add_without_a_size_shows_usage_and_sends_nothing()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1\nquit\n");
+
+        Assert.Empty(service.QuoteBodies);
+        Assert.Contains("Usage: add <quantity> <size> [toppings]", output);
+    }
+
+    [Fact]
+    public async Task A_rejected_line_is_not_added_and_the_error_is_shown()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 small pepperoni\nadd 1 large double:onions\nshow\nquit\n");
+
+        Assert.Contains("Onions cannot be doubled.", output);
+        var lastRequest = service.QuoteBodies.Last();
+        Assert.Single(JsonDocument.Parse(lastRequest).RootElement.GetProperty("lines").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Remove_takes_out_the_numbered_line_and_reprices()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 small pepperoni\nadd 1 large\nremove 1\nquit\n");
+
+        var lastRequest = service.QuoteBodies.Last();
+        var lines = JsonDocument.Parse(lastRequest).RootElement.GetProperty("lines").EnumerateArray().ToList();
+        Assert.Single(lines);
+        Assert.Equal("large", lines[0].GetProperty("size").GetString());
+        Assert.Contains("1 x Large pizza", output);
+    }
+
+    [Fact]
+    public async Task Remove_of_a_line_that_does_not_exist_says_so()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "add 1 small\nremove 5\nquit\n");
+
+        Assert.Contains("No line 5.", output);
+    }
+
+    [Fact]
+    public async Task Show_on_an_empty_order_says_it_is_empty_and_sends_nothing()
+    {
+        var service = new FakeOrderService();
+
+        var output = await RunAsync(service, "show\nquit\n");
+
+        Assert.Empty(service.QuoteBodies);
+        Assert.Contains("Your order is empty.", output);
+    }
+
+    [Fact]
+    public async Task When_the_service_is_unreachable_the_last_total_is_shown_as_out_of_date()
+    {
+        var service = new FakeOrderService { FailAfterQuotes = 1 };
+
+        var output = await RunAsync(service, "add 1 small pepperoni\nshow\nquit\n");
+
+        Assert.Contains("Total before tax and tip: $1.00", output);
+        Assert.Contains("Cannot reach the order service", output);
+        Assert.Contains("out of date", output);
+    }
+
+    private static async Task<string> RunAsync(FakeOrderService service, string script)
+    {
+        var http = new HttpClient(service) { BaseAddress = new Uri("http://localhost:8080") };
+        var output = new StringWriter();
+        var app = new CliApp(new OrderServiceClient(http), new StringReader(script), output);
+        await app.RunAsync();
+        return output.ToString();
+    }
+
+    // Stands in for the order service: records each quote request, prices every line at $1.00 for the
+    // test's purposes, and refuses doubled onions the way the real service does.
+    private sealed class FakeOrderService : HttpMessageHandler
+    {
+        public List<string> QuoteBodies { get; } = [];
+
+        // Once this many quotes have been sent, every further request fails as if the service were down.
+        public int? FailAfterQuotes { get; init; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (FailAfterQuotes is { } limit && QuoteBodies.Count >= limit)
+            {
+                throw new HttpRequestException("connection refused");
+            }
+
+            var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            QuoteBodies.Add(body);
+
+            if (body.Contains("\"topping\":\"onions\",\"double\":true"))
+            {
+                return Json(HttpStatusCode.BadRequest, new ErrorResponse(["Onions cannot be doubled."]));
+            }
+
+            var lines = JsonDocument.Parse(body).RootElement.GetProperty("lines").EnumerateArray()
+                .Select(l => new QuotedLineDto(Describe(l), 1.00m)).ToList();
+            var quote = new QuoteResponse(lines.Sum(l => l.LineTotal), lines);
+            return Json(HttpStatusCode.OK, quote);
+        }
+
+        private static string Describe(JsonElement line)
+        {
+            var size = line.GetProperty("size").GetString() ?? string.Empty;
+            var name = char.ToUpperInvariant(size[0]) + size[1..];
+            return $"{line.GetProperty("quantity").GetInt32()} x {name} pizza";
+        }
+
+        private static HttpResponseMessage Json<T>(HttpStatusCode status, T value) => new(status)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(value), System.Text.Encoding.UTF8, "application/json")
+        };
+    }
+}
