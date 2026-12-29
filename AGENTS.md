@@ -8,7 +8,7 @@ A change of decision needs a new or updated ADR before code changes.
 
 ## Rules
 - **SOLID in all code**, including code written to reach green.
-- **Test first.** Write the failing test, stop for review. Then write the minimum code to pass, and stop again. Refactor only when the author approves; otherwise add an entry to `docs/tech-debt.md`.
+- **Test first.** Write the tests before the code, run them to see them fail for the right reason, then write the code until they pass. No review pause between these steps. Refactor in the same pass when the change is small; anything left over goes in `docs/tech-debt.md`.
 - **One branch per task**, off `main`, named `feat/…` or `docs/…`.
 - **Agents never commit, merge or push.** The author does all of that.
 - **Dependencies point inward.** `Domain` depends on nothing. UIs depend only on `ApiClient` and `Contracts`.

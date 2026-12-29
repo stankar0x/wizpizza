@@ -105,17 +105,16 @@ The skeleton is written in task 0, each task adds its own steps, and task 9 runs
 `GET /menu`, `POST /quotes`, `POST /orders` (`Idempotency-Key` header), `GET /orders/{id}`, `PUT /orders/{id}`, `POST /orders/{id}/cancel`, `POST /kitchen/orders/{id}/advance`.
 
 ## Ways of working
-- Red, green, refactor. The test comes first.
+- Test first: the tests are written and run to fail before the code. No review pause between red and green (amended in ADR-0011).
 - One branch per task off `main`. **The user makes all commits** and merges.
-- Stop after red (user reviews and commits the tests). Stop again after green, before refactoring.
-- Refactor only on the user's go-ahead; otherwise record it in `docs/tech-debt.md`.
+- Refactor in the same pass when small; anything deferred goes in `docs/tech-debt.md`.
 
 ## Tasks: vertical slices
 Each slice delivers one thing a customer or the kitchen can do, end to end: a service endpoint, the CLI action that calls it, tests for both, and a step in the README manual guide. A slice is done when its CLI action works against the running Docker service.
 
 The CLI is driven by typed commands read from stdin, so a test can script a whole session and assert on the output.
 
-Each slice is one branch off `main`, and the red and green stops from ADR-0011 apply within it.
+Each slice is one branch off `main`. Within it, tests come first and the author reviews the finished slice (ADR-0011, amended).
 
 | # | Branch | Service (API) | CLI action | Min |
 |---|---|---|---|---|

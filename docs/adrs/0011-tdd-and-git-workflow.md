@@ -17,3 +17,11 @@ The brief evaluates judgment and invariant-focused testing. The author wants to 
 ## Consequences
 - More pauses for review; slower, but each step is inspectable.
 - Some refactoring may stay as recorded debt because of the timebox.
+
+## Amendment (2026-12-29): no red and green pauses
+The author dropped the two review pauses to save time. Still in force:
+- Test first: tests are written and run to fail before the code that makes them pass.
+- The author makes all commits and merges. Agents do not commit, merge or push, unless the author asks for a specific commit.
+- Refactoring happens in the same pass when small; anything deferred goes in `docs/tech-debt.md`.
+
+The history of slice 1 shows the test-first order, with its tests committed in a separate commit before the implementation.
